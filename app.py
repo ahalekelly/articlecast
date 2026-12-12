@@ -9,6 +9,7 @@ Later downloads get the finished file.
 
 import asyncio
 import contextlib
+import datetime
 import json
 import logging
 import os
@@ -18,6 +19,7 @@ from calendar import timegm
 
 import aiohttp
 import feedparser
+import lxml.html
 import trafilatura
 from starlette.applications import Starlette
 from starlette.exceptions import HTTPException
@@ -61,8 +63,8 @@ async def encode_silent_frame():
 
 
 class Library:
-    """Every article seen in each requested RSS feed. Each feed's article list is saved, so
-    articles stay after they drop out of the RSS file."""
+    """Every article seen in each requested RSS feed, and any imported from the blog's archive. Each feed's
+    article list is saved, so articles stay after they drop out of the RSS file."""
 
     def __init__(self):
         self.feeds = {}  # feed URL -> (time refreshed, channel, articles)
@@ -78,41 +80,98 @@ class Library:
         async with http.get(feed_url) as response:
             response.raise_for_status()
             parsed = feedparser.parse(await response.read())
-        path = STORE / "feeds" / f"{articles.article_id(feed_url)}.json"
-        listings = json.loads(path.read_text()) if path.exists() else []
+        listings = saved_listings(feed_url)
         known = {a["url"] for a in listings}
-        entries = []
+        entries = {}
         for entry in parsed.entries:
-            if entry.link in known:
-                continue
-            known.add(entry.link)
             published = entry.get("published_parsed") or entry.get("updated_parsed")
-            entries.append({"url": entry.link, "title": entry.get("title", entry.link),
-                            "published": timegm(published) if published else time.time()})
-        extract_slots = asyncio.Semaphore(8)
+            if entry.link not in known:
+                entries[entry.link] = (entry.get("title", entry.link), timegm(published) if published else time.time())
 
-        async def load(entry):
-            """Returns the article's listing, extracting and saving its text if this is its first feed."""
-            if article_path(articles.article_id(entry["url"])).exists():
-                return articles.listing(articles.article_id(entry["url"]))
-            async with extract_slots, http.get(entry["url"]) as response:
-                response.raise_for_status()
-                html = await response.text()
-            text = await asyncio.to_thread(trafilatura.extract, html, favor_precision=True)
-            if not text:
-                raise ValueError(f"no article text found at {entry['url']}")
-            speech = f"{entry['title']}.\n{text}"
-            return articles.save(entry["url"], entry["title"], entry["published"], len(speech.split()), {"text": speech})
+        async def load(url):
+            if article_path(articles.article_id(url)).exists():
+                return articles.listing(articles.article_id(url))
+            title, published = entries[url]
+            return save_page(url, title, published, await fetch_page(http, url))
 
-        results = await asyncio.gather(*(load(e) for e in entries), return_exceptions=True)
-        for entry, result in zip(entries, results):
-            if isinstance(result, Exception):
-                log.error("skipping %s: %r", entry["url"], result)
-        added = [r for r in results if not isinstance(r, Exception)]
+        added = await gather_logged(load, list(entries))
         if added:
             listings = sorted(listings + added, key=lambda a: a["published"], reverse=True)
-            path.write_text(json.dumps(listings))
+            save_listings(feed_url, listings)
         return parsed.feed, listings
+
+    async def import_archive(self, http, feed_url, archive_url, since):
+        """Adds the posts linked from `archive_url` published since `since` to the feed. Posts are links in the
+        folder of the feed's articles; each one's text is saved, so a later import of older posts reads none again."""
+        listings = saved_listings(feed_url)
+        if not listings:
+            raise HTTPException(400, f"{feed_url} has no articles yet; request its feed first")
+        folder = listings[0]["url"].rsplit("/", 1)[0] + "/"
+        async with http.get(archive_url) as response:
+            response.raise_for_status()
+            page = lxml.html.fromstring(await response.read(), base_url=str(response.url))
+        page.make_links_absolute()
+        known = {a["url"] for a in listings}
+        urls = list(dict.fromkeys(link for _, _, link, _ in page.iterlinks()
+                                  if link.startswith(folder) and "/" not in link[len(folder):] and link not in known))
+
+        async def load(url):
+            if article_path(articles.article_id(url)).exists():
+                return articles.listing(articles.article_id(url))
+            document = await fetch_page(http, url)
+            if not document.date or not document.title:
+                raise ValueError("no title or publish date")
+            return save_page(url, document.title, timegm(datetime.date.fromisoformat(document.date).timetuple()), document)
+
+        added = [a for a in await gather_logged(load, urls) if a["published"] >= since]
+        async with self.lock:
+            listings = sorted(saved_listings(feed_url) + added, key=lambda a: a["published"], reverse=True)
+            save_listings(feed_url, listings)
+            self.feeds.pop(feed_url, None)
+        return len(added)
+
+
+def listings_path(feed_url):
+    return STORE / "feeds" / f"{articles.article_id(feed_url)}.json"
+
+
+def saved_listings(feed_url):
+    path = listings_path(feed_url)
+    return json.loads(path.read_text()) if path.exists() else []
+
+
+def save_listings(feed_url, listings):
+    listings_path(feed_url).write_text(json.dumps(listings))
+
+
+extract_slots = asyncio.Semaphore(8)
+
+
+async def fetch_page(http, url):
+    """The text and metadata of the article at `url`. Tables are left out: read aloud, they are rows of
+    pipes, and blogs often put a post's date and tags in one."""
+    async with extract_slots, http.get(url) as response:
+        response.raise_for_status()
+        html = await response.text()
+    document = await asyncio.to_thread(trafilatura.bare_extraction, html, url=url, favor_precision=True,
+                                       include_tables=False, with_metadata=True)
+    if not document or not document.text:
+        raise ValueError("no article text found")
+    return document
+
+
+def save_page(url, title, published, document):
+    speech = f"{title}.\n{document.text}"
+    return articles.save(url, title, published, len(speech.split()), {"text": speech})
+
+
+async def gather_logged(load, urls):
+    """The results of `load` for each URL, logging and leaving out those that fail."""
+    results = await asyncio.gather(*(load(url) for url in urls), return_exceptions=True)
+    for url, result in zip(urls, results):
+        if isinstance(result, Exception):
+            log.error("skipping %s: %r", url, result)
+    return [r for r in results if not isinstance(r, Exception)]
 
 
 class ChunkAudio:
@@ -325,6 +384,16 @@ async def feed(request):
     return Response(feed_xml(base, channel, listings, image, episodes), media_type="application/rss+xml")
 
 
+async def import_archive(request):
+    """Adds a blog's older posts to its RSS feed; see Library.import_archive."""
+    check_token(request)
+    state = request.app.state
+    since = request.query_params.get("since")
+    added = await state.library.import_archive(state.http, request.query_params["url"], request.query_params["archive"],
+                                               timegm(datetime.date.fromisoformat(since).timetuple()) if since else 0)
+    return Response(f"added {added} articles\n")
+
+
 def read_aloud_audio(request):
     """The audio URL base of a Substack or LessWrong feed's read-aloud episodes, and whether the feed is private,
     that is, requested with the token."""
@@ -421,6 +490,7 @@ async def lifespan(app):
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s %(message)s")
 app = Starlette(lifespan=lifespan, routes=[
     Route("/{token}/rss/feed.xml", feed),
+    Route("/{token}/rss/import", import_archive, methods=["POST"]),
     Route("/{token}/audio/{id}.mp3", audio, methods=["GET", "HEAD"]),
     Route("/substack/{source}/feed.xml", substack_feed),
     Route("/{token}/substack/{source}/feed.xml", substack_feed),
