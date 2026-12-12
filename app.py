@@ -13,12 +13,14 @@ import datetime
 import json
 import logging
 import os
+import re
 import shutil
 import time
 from calendar import timegm
 
 import aiohttp
 import feedparser
+import lxml.etree
 import lxml.html
 import trafilatura
 from starlette.applications import Starlette
@@ -101,19 +103,25 @@ class Library:
         return parsed.feed, listings
 
     async def import_archive(self, http, feed_url, archive_url, since):
-        """Adds the posts linked from `archive_url` published since `since` to the feed. Posts are links in the
-        folder of the feed's articles; each one's text is saved, so a later import of older posts reads none again."""
+        """Adds the posts linked from `archive_url`, an archive page or a sitemap, published since `since` to the
+        feed. Posts are links one level inside the folder of the feed's articles; each one's text is saved, so a
+        later import of older posts reads none again."""
         listings = saved_listings(feed_url)
         if not listings:
             raise HTTPException(400, f"{feed_url} has no articles yet; request its feed first")
-        folder = listings[0]["url"].rsplit("/", 1)[0] + "/"
+        folder = listings[0]["url"].rstrip("/").rsplit("/", 1)[0] + "/"
         async with http.get(archive_url) as response:
             response.raise_for_status()
-            page = lxml.html.fromstring(await response.read(), base_url=str(response.url))
-        page.make_links_absolute()
+            body = await response.read()
+        if body.lstrip().startswith(b"<?xml"):
+            links = lxml.etree.fromstring(body).xpath("//*[local-name()='loc']/text()")
+        else:
+            page = lxml.html.fromstring(body, base_url=str(response.url))
+            page.make_links_absolute()
+            links = [link for _, _, link, _ in page.iterlinks()]
         known = {a["url"] for a in listings}
-        urls = list(dict.fromkeys(link for _, _, link, _ in page.iterlinks()
-                                  if link.startswith(folder) and "/" not in link[len(folder):] and link not in known))
+        urls = list(dict.fromkeys(link for link in links if link.startswith(folder) and link not in known
+                                  and re.fullmatch(r"[^/?#]+/?", link[len(folder):])))
 
         async def load(url):
             if article_path(articles.article_id(url)).exists():
@@ -121,7 +129,9 @@ class Library:
             document = await fetch_page(http, url)
             if not document.date or not document.title:
                 raise ValueError("no title or publish date")
-            return save_page(url, document.title, timegm(datetime.date.fromisoformat(document.date).timetuple()), document)
+            # Pages often title themselves "<post> • <site>".
+            title = re.sub(rf"\s+[-–—|•·:]\s+{re.escape(document.sitename)}$", "", document.title) if document.sitename else document.title
+            return save_page(url, title, timegm(datetime.date.fromisoformat(document.date).timetuple()), document)
 
         added = [a for a in await gather_logged(load, urls) if a["published"] >= since]
         async with self.lock:
@@ -360,11 +370,11 @@ class Synthesis:
 
 def feed_xml(base, channel, listings, substack_image, substack_episodes):
     """`substack_episodes` holds the enclosures of Substack posts by title key, played in place of reading
-    the article of the same title aloud; `substack_image` is the artwork of feeds without their own."""
+    the article of the same title aloud; `substack_image` is their artwork, which blogs often lack or keep to a small icon."""
     items = [{"title": a["title"], "description": "", "link": a["url"], "guid": a["id"], "published": a["published"],
               **(substack_episodes.get(substack.title_key(a["title"])) or articles.enclosure(a, f"{base}/{TOKEN}/audio"))}
              for a in listings]
-    image = channel.get("image", {}).get("href") or substack_image
+    image = substack_image or channel.get("image", {}).get("href")
     return podcast.feed_xml(title=channel["title"], link=channel.get("link", base), description=channel.get("subtitle", ""),
                             author=channel.get("author", channel["title"]), image=image, items=items)
 
