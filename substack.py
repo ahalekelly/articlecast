@@ -20,6 +20,7 @@ import re
 import time
 from calendar import timegm
 from datetime import datetime
+from difflib import SequenceMatcher
 from http.cookies import SimpleCookie
 from urllib.parse import quote
 
@@ -37,6 +38,9 @@ TTS_WAIT_SECONDS = 3600
 # The free openings of each feed's newest posts the owner can't read are read aloud when this long.
 PREVIEWS = 10
 PREVIEW_MIN_WORDS = 300
+# A post retitled when crossposted is matched to its original by these limits.
+CROSSPOST_SECONDS = 7 * 86400
+CROSSPOST_SIMILARITY = 0.85
 
 # The `substack.sid` cookie of the owner's signed-in Substack session, URL-decoded.
 SUBSTACK_SID = os.environ["SUBSTACK_SID"]
@@ -315,13 +319,23 @@ def title_key(title):
     return re.sub(r"\W", "", title.lower())
 
 
-async def crossposts(http, store, source, server):
-    """`source`'s artwork, and the enclosures of its posts with their own whole audio by title key, for a feed of
-    the same posts published elsewhere."""
+async def crossposts(http, store, source, server, articles):
+    """`source`'s artwork, and the enclosures of its posts with their own whole audio by the id of the article each
+    crossposts, for a feed of `articles` published elsewhere. A post crossposts the article of the same title, or
+    else of a close title published within a week of it, as crossposts are often retitled slightly."""
     channel, posts = await channel_posts(http, store, source)
     subscriptions = await owner_subscriptions(http)
-    return channel["image"], {title_key(post["title"]): {"url": episode_audio_url(post["audio_url"], server), "size": post["size"], "duration": post["duration"]}
-            for post in posts if post["audio_url"] and post["size"] and not preview(post, subscriptions)}
+    unmatched = {title_key(post["title"]): post for post in posts if post["audio_url"] and post["size"] and not preview(post, subscriptions)}
+    matches = {article["id"]: unmatched.pop(title_key(article["title"])) for article in articles if title_key(article["title"]) in unmatched}
+    for article in articles:
+        key = title_key(article["title"])
+        close = {similarity: post_key for post_key, post in unmatched.items() if article["id"] not in matches
+                 and abs(post["published"] - article["published"]) < CROSSPOST_SECONDS
+                 and (similarity := SequenceMatcher(None, key, post_key).ratio()) >= CROSSPOST_SIMILARITY}
+        if close:
+            matches[article["id"]] = unmatched.pop(close[max(close)])
+    return channel["image"], {id: {"url": episode_audio_url(post["audio_url"], server), "size": post["size"], "duration": post["duration"]}
+                              for id, post in matches.items()}
 
 
 async def feed_xml(http, store, source, server, article_audio_base, private):

@@ -207,7 +207,9 @@ def save_page(url, title, published, document):
 def listing(article):
     """An article's entry in its feeds' lists: the article without its text, described by its opening."""
     body = article["text"].split("\n", 1)[1]
-    opening = body if len(body) <= DESCRIPTION_CHARACTERS else body[:DESCRIPTION_CHARACTERS].rsplit(" ", 1)[0] + "…"
+    # Cut after the last whole sentence, or mid-sentence if the first runs past the limit.
+    sentences = re.match(r"(?s).*[.!?][\"”’)]*(?=\s)", body[: DESCRIPTION_CHARACTERS + 1])
+    opening = body if len(body) <= DESCRIPTION_CHARACTERS else sentences[0] if sentences else body[:DESCRIPTION_CHARACTERS]
     return {**{key: article[key] for key in ("id", "url", "title", "published", "size")}, "description": opening}
 
 
@@ -409,10 +411,10 @@ class Synthesis:
 
 
 def feed_xml(base, channel, listings, substack_image, substack_episodes):
-    """`substack_episodes` holds the enclosures of Substack posts by title key, played in place of reading
-    the article of the same title aloud; `substack_image` is their artwork, which blogs often lack or keep to a small icon."""
+    """`substack_episodes` holds the enclosures of Substack crossposts by article id, played in place of reading
+    the article aloud; `substack_image` is their artwork, which blogs often lack or keep to a small icon."""
     items = [{"title": a["title"], "description": a["description"], "link": a["url"], "guid": a["id"], "published": a["published"],
-              **(substack_episodes.get(substack.title_key(a["title"])) or articles.enclosure(a, f"{base}/{TOKEN}/audio"))}
+              **(substack_episodes.get(a["id"]) or articles.enclosure(a, f"{base}/{TOKEN}/audio"))}
              for a in listings]
     image = substack_image or channel.get("image", {}).get("href")
     return podcast.feed_xml(title=channel["title"], link=channel.get("link", base), description=channel.get("subtitle", ""),
@@ -430,7 +432,7 @@ async def feed(request):
     base = f"https://{request.url.netloc}"
     channel, listings = await state.library.recent(state.http, request.query_params["url"])
     publication = request.query_params.get("substack")
-    image, episodes = await substack.crossposts(state.http, STORE / "substack", publication, base) if publication else (None, {})
+    image, episodes = await substack.crossposts(state.http, STORE / "substack", publication, base, listings) if publication else (None, {})
     return Response(feed_xml(base, channel, listings, image, episodes), media_type="application/rss+xml")
 
 
