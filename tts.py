@@ -67,11 +67,16 @@ def next_second_of_month():
     return (second if second > now else datetime(now.year + now.month // 12, now.month % 12 + 1, 2, tzinfo=UTC)).timestamp()
 
 SENTENCE_END = re.compile(r"(?:(?<=[.!?…])|(?<=[.!?…][\"'”’)\]]))\s+")
+# Extracted text marks list items "- ", and headings end without punctuation. MAI read a heading running into a
+# list item ("About not dating much\n- We had…") as a second of babble, so each paragraph is read as a sentence.
+LIST_MARKER = re.compile(r"^[-*•]\s+")
+PARAGRAPH_END = re.compile(r"[.!?…:;,][\"'”’)\]]*$")
 
 
 def chunks(text):
     """Packs whole sentences into requests of up to MAX_CHUNK_CHARS. A paragraph break inside a request
-    stays a line break; a sentence longer than a request is split between words."""
+    stays a line break; a sentence longer than a request is split between words. List markers are dropped, and a
+    paragraph without final punctuation, such as a heading, ends with a period."""
     packed, pending = [], ""
 
     def add(part, separator):
@@ -82,8 +87,11 @@ def chunks(text):
         pending = f"{pending}{separator}{part}" if pending else part
 
     for paragraph in text.split("\n"):
+        paragraph = LIST_MARKER.sub("", paragraph.strip())
+        if paragraph and not PARAGRAPH_END.search(paragraph):
+            paragraph += "."
         separator = "\n"
-        for sentence in SENTENCE_END.split(paragraph.strip()):
+        for sentence in SENTENCE_END.split(paragraph):
             if not sentence:
                 continue
             pieces = [sentence] if len(sentence) <= MAX_CHUNK_CHARS else [
