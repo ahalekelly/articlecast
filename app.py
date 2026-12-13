@@ -92,7 +92,7 @@ class Library:
 
         async def load(url):
             if article_path(articles.article_id(url)).exists():
-                return articles.listing(articles.article_id(url))
+                return saved_listing(articles.article_id(url))
             title, published = entries[url]
             return save_page(url, title, published, await fetch_page(http, url))
 
@@ -125,7 +125,7 @@ class Library:
 
         async def load(url):
             if article_path(articles.article_id(url)).exists():
-                return articles.listing(articles.article_id(url))
+                return saved_listing(articles.article_id(url))
             document = await fetch_page(http, url)
             if not document.date or not document.title:
                 raise ValueError("no title or publish date")
@@ -200,7 +200,16 @@ def wrap_loose_text(root):
 
 def save_page(url, title, published, document):
     speech = f"{title}.\n{document.text}"
-    return articles.save(url, title, published, len(speech.split()), {"text": speech})
+    return listing({**articles.save(url, title, published, len(speech.split()), {"text": speech}), "text": speech})
+
+
+def listing(article):
+    """An article's entry in its feeds' lists: the article without its text, described by its opening paragraph."""
+    return {**{key: article[key] for key in ("id", "url", "title", "published", "size")}, "description": article["text"].split("\n")[1]}
+
+
+def saved_listing(article_id):
+    return listing(json.loads(article_path(article_id).read_text()))
 
 
 async def gather_logged(load, urls):
@@ -399,7 +408,7 @@ class Synthesis:
 def feed_xml(base, channel, listings, substack_image, substack_episodes):
     """`substack_episodes` holds the enclosures of Substack posts by title key, played in place of reading
     the article of the same title aloud; `substack_image` is their artwork, which blogs often lack or keep to a small icon."""
-    items = [{"title": a["title"], "description": "", "link": a["url"], "guid": a["id"], "published": a["published"],
+    items = [{"title": a["title"], "description": a["description"], "link": a["url"], "guid": a["id"], "published": a["published"],
               **(substack_episodes.get(substack.title_key(a["title"])) or articles.enclosure(a, f"{base}/{TOKEN}/audio"))}
              for a in listings]
     image = substack_image or channel.get("image", {}).get("href")

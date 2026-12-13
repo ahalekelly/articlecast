@@ -47,15 +47,9 @@ def estimated_size(words):
     return math.ceil(seconds * BYTES_PER_SECOND / FRAME_BYTES) * FRAME_BYTES
 
 
-def listing(article_id):
-    """The saved article without its text."""
-    article = json.loads(article_path(article_id).read_text())
-    return {key: article[key] for key in ("id", "url", "title", "published", "size")}
-
-
 def save(url, title, published, words, content):
     """Saves an article to be read aloud, with `content` holding its `text` or the id of the
-    `substack_post` to fetch it from, and returns its listing."""
+    `substack_post` to fetch it from, and returns it without its content."""
     article = {"id": article_id(url), "url": url, "title": title, "published": published, "size": estimated_size(words)}
     article_path(article["id"]).write_text(json.dumps({**article, **content}))
     return article
