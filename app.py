@@ -44,7 +44,8 @@ PARALLEL_REQUESTS = 3
 RETRY_DELAYS = (1, 3, 8)  # seconds before each retry of a failed chunk
 LEAD_SECONDS = 600  # audio read ahead of the furthest byte requested
 CHUNK_GAP_SECONDS = 0.4
-PCM_BYTES_PER_SECOND = 48000  # every model returns 24 kHz 16-bit mono
+PCM_BYTES_PER_SECOND = 48000
+DESCRIPTION_CHARACTERS = 2000  # about two phone screens of episode notes  # every model returns 24 kHz 16-bit mono
 
 log = logging.getLogger("articlecast")
 
@@ -204,8 +205,10 @@ def save_page(url, title, published, document):
 
 
 def listing(article):
-    """An article's entry in its feeds' lists: the article without its text, described by its opening paragraph."""
-    return {**{key: article[key] for key in ("id", "url", "title", "published", "size")}, "description": article["text"].split("\n")[1]}
+    """An article's entry in its feeds' lists: the article without its text, described by its opening."""
+    body = article["text"].split("\n", 1)[1]
+    opening = body if len(body) <= DESCRIPTION_CHARACTERS else body[:DESCRIPTION_CHARACTERS].rsplit(" ", 1)[0] + "…"
+    return {**{key: article[key] for key in ("id", "url", "title", "published", "size")}, "description": opening}
 
 
 def saved_listing(article_id):

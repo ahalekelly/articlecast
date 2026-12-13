@@ -5,8 +5,8 @@ from xml.sax.saxutils import escape, quoteattr
 
 
 def notes(description, link):
-    """An episode's notes in HTML: its description, if any, then its link."""
-    return (f"<p>{escape(description)}</p>" if description else "") + f"<p><a href={quoteattr(link)}>{escape(link)}</a></p>"
+    """An episode's notes in HTML: its link, then its description, a paragraph per line."""
+    return f"<p><a href={quoteattr(link)}>{escape(link)}</a></p>" + "".join(f"<p>{escape(line)}</p>" for line in description.split("\n") if line)
 
 
 def feed_xml(title, link, description, author, image, items):
