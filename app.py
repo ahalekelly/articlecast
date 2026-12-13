@@ -163,11 +163,39 @@ async def fetch_page(http, url):
     async with extract_slots, http.get(url) as response:
         response.raise_for_status()
         html = await response.text()
-    document = await asyncio.to_thread(trafilatura.bare_extraction, html, url=url, favor_precision=True,
-                                       include_tables=False, with_metadata=True)
+    document = await asyncio.to_thread(trafilatura.bare_extraction, wrap_loose_text(lxml.html.fromstring(html)), url=url,
+                                       favor_precision=True, include_tables=False, with_metadata=True)
     if not document or not document.text:
         raise ValueError("no article text found")
     return document
+
+
+INLINE_TAGS = {"a", "abbr", "b", "br", "cite", "code", "em", "i", "img", "mark", "q", "s", "small", "span", "strong", "sub", "sup", "u"}
+
+
+def wrap_loose_text(root):
+    """Wraps each run of text and inline elements directly inside a block container in a <p>. Trafilatura
+    keeps only text in blocks such as <p>, and some blogs, like jefftk.com, open each post with loose text."""
+    for container in list(root.iter("article", "blockquote", "body", "div", "main", "section")):
+        children = list(container)
+        paragraph = None
+        if container.text and container.text.strip():
+            paragraph = lxml.html.Element("p")
+            paragraph.text, container.text = container.text, None
+            container.insert(0, paragraph)
+        for child in children:
+            if child.tag in INLINE_TAGS:
+                if paragraph is None:
+                    paragraph = lxml.html.Element("p")
+                    child.addprevious(paragraph)
+                paragraph.append(child)  # takes the child's tail with it
+            else:
+                paragraph = None
+                if child.tail and child.tail.strip():
+                    paragraph = lxml.html.Element("p")
+                    paragraph.text, child.tail = child.tail, None
+                    child.addnext(paragraph)
+    return root
 
 
 def save_page(url, title, published, document):
