@@ -1,6 +1,6 @@
 # Articlecast
 
-Podcast feeds of articles from RSS feeds, read aloud by Gemini 3.8 Flash TTS or Azure MAI voices, and of Substack publications and authors and LessWrong authors. Audio is generated only when you play or download an episode in Pocket Casts, so unplayed articles cost nothing.
+Podcast feeds of articles from RSS feeds, read aloud by Gemini 3.8 Flash TTS or Azure MAI voices, of Substack publications and authors and LessWrong authors, and of pages and PDFs you pick. Audio of feed articles is generated only when you play or download an episode in Pocket Casts, so unplayed articles cost nothing.
 
 ## How it works
 
@@ -32,6 +32,17 @@ ARTICLECAST_URL=https://<host> FEED_TOKEN=... SUBSTACK_SID=... POCKETCASTS_EMAIL
 ## LessWrong feeds
 
 `https://<host>/<token>/lesswrong/<user slug>/feed.xml` is a feed of one LessWrong author's posts and Quick Takes, for example `.../lesswrong/zvi/feed.xml`. Posts play the narrations TYPE III AUDIO makes for LessWrong, found through its `narration/find` API. Quick Takes, and posts still without a narration an hour after publishing, are read aloud like RSS articles; a narration that finishes within a week replaces that reading. History starts with the author's newest 50 posts and Quick Takes when first requested. The same feed without the token, `https://<host>/lesswrong/<user slug>/feed.xml`, is public: episodes without a narration are titled "No audio: …" and play a short notice instead.
+
+## Readings feed
+
+`https://<host>/<token>/readings/feed.xml` is "Adrian's Readings", a podcast of web pages and PDFs added one at a time from the command line. Images show as chapter artwork while their part of the text is read.
+
+```bash
+uv run add_reading.py extract <link or PDF path> <folder>   # writes <folder>/reading.md and its images, to check and correct
+uv run add_reading.py publish <link or PDF path> <folder>   # reads it aloud and adds the episode
+```
+
+Audio is made when you publish, because Pocket Casts reads chapter times as playback starts, and is kept. Notes of an episode made from a PDF file link to the PDF. This needs `ffmpeg`, `tesseract` for scanned PDFs, the Claude Code CLI signed in, for PDFs, and `gcloud` signed in to the project with the deployed service.
 
 ## Configuration
 

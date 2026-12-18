@@ -6,6 +6,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import time
 from pathlib import Path
 
@@ -22,6 +23,7 @@ BYTES_PER_SECOND = 8000
 # Public feeds play this recording instead of reading an article aloud.
 NO_AUDIO_SIZE = Path("no-audio.mp3").stat().st_size
 FRAME_BYTES = 192
+DESCRIPTION_CHARACTERS = 2000  # about two phone screens of episode notes
 BLOCKS = ("p", "li", "h1", "h2", "h3", "h4", "h5", "h6", "pre")
 
 
@@ -76,6 +78,15 @@ def read_aloud_episode(title, listing, audio_base, private):
         return {"title": title, **enclosure(listing, audio_base)}
     return {"title": f"No audio: {title}", "url": f"{audio_base}/{listing['id']}.mp3",
             "size": NO_AUDIO_SIZE, "duration": NO_AUDIO_SIZE // BYTES_PER_SECOND}
+
+
+def opening(text):
+    """The start of `text`, to describe its episode: cut after the last whole sentence, or mid-sentence if the first
+    runs past the limit."""
+    if len(text) <= DESCRIPTION_CHARACTERS:
+        return text
+    sentences = re.match(r"(?s).*[.!?][\"”’)]*(?=\s)", text[: DESCRIPTION_CHARACTERS + 1])
+    return sentences[0] if sentences else text[:DESCRIPTION_CHARACTERS]
 
 
 def speech_text(html):

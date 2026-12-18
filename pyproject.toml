@@ -14,3 +14,10 @@ dependencies = [
 
 [tool.uv]
 exclude-newer = "3 days"
+
+[dependency-groups]
+dev = [
+    "mutagen>=1.48.1",
+    "pillow>=13.0.0",
+    "pymupdf>=2.2",
+]

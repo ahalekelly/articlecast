@@ -1,5 +1,6 @@
 """Podcast feeds of articles from RSS feeds, read aloud on first download by the server's text-to-speech
-model (see tts.py), and of Substack publications and authors and LessWrong authors.
+model (see tts.py), of Substack publications and authors and LessWrong authors, and of readings published
+finished by add_reading.py.
 
 An RSS feed lists every article seen in its RSS feed with an estimated audio size. Nothing
 is synthesized until Pocket Casts on a phone downloads an episode. The first download
@@ -22,7 +23,6 @@ import aiohttp
 import feedparser
 import lxml.etree
 import lxml.html
-import trafilatura
 from starlette.applications import Starlette
 from starlette.exceptions import HTTPException
 from starlette.responses import FileResponse, RedirectResponse, Response, StreamingResponse
@@ -30,6 +30,7 @@ from starlette.routing import Route
 
 import articles
 import lesswrong
+import pages
 import podcast
 import substack
 import tts
@@ -44,8 +45,7 @@ PARALLEL_REQUESTS = 3
 RETRY_DELAYS = (1, 3, 8)  # seconds before each retry of a failed chunk
 LEAD_SECONDS = 600  # audio read ahead of the furthest byte requested
 CHUNK_GAP_SECONDS = 0.4
-PCM_BYTES_PER_SECOND = 48000
-DESCRIPTION_CHARACTERS = 2000  # about two phone screens of episode notes  # every model returns 24 kHz 16-bit mono
+PCM_BYTES_PER_SECOND = 48000  # every model returns 24 kHz 16-bit mono
 
 log = logging.getLogger("articlecast")
 
@@ -159,44 +159,11 @@ extract_slots = asyncio.Semaphore(8)
 
 
 async def fetch_page(http, url):
-    """The text and metadata of the article at `url`. Tables are left out: read aloud, they are rows of
-    pipes, and blogs often put a post's date and tags in one."""
+    """The text and metadata of the article at `url`."""
     async with extract_slots, http.get(url) as response:
         response.raise_for_status()
         html = await response.text()
-    document = await asyncio.to_thread(trafilatura.bare_extraction, wrap_loose_text(lxml.html.fromstring(html)), url=url,
-                                       favor_precision=True, include_tables=False, with_metadata=True)
-    if not document or not document.text:
-        raise ValueError("no article text found")
-    return document
-
-
-INLINE_TAGS = {"a", "abbr", "b", "br", "cite", "code", "em", "i", "img", "mark", "q", "s", "small", "span", "strong", "sub", "sup", "u"}
-
-
-def wrap_loose_text(root):
-    """Wraps each run of text and inline elements directly inside a block container in a <p>. Trafilatura
-    keeps only text in blocks such as <p>, and some blogs, like jefftk.com, open each post with loose text."""
-    for container in list(root.iter("article", "blockquote", "body", "div", "main", "section")):
-        children = list(container)
-        paragraph = None
-        if container.text and container.text.strip():
-            paragraph = lxml.html.Element("p")
-            paragraph.text, container.text = container.text, None
-            container.insert(0, paragraph)
-        for child in children:
-            if child.tag in INLINE_TAGS:
-                if paragraph is None:
-                    paragraph = lxml.html.Element("p")
-                    child.addprevious(paragraph)
-                paragraph.append(child)  # takes the child's tail with it
-            else:
-                paragraph = None
-                if child.tail and child.tail.strip():
-                    paragraph = lxml.html.Element("p")
-                    paragraph.text, child.tail = child.tail, None
-                    child.addnext(paragraph)
-    return root
+    return await asyncio.to_thread(pages.extract, lxml.html.fromstring(html), url)
 
 
 def save_page(url, title, published, document):
@@ -206,11 +173,8 @@ def save_page(url, title, published, document):
 
 def listing(article):
     """An article's entry in its feeds' lists: the article without its text, described by its opening."""
-    body = article["text"].split("\n", 1)[1]
-    # Cut after the last whole sentence, or mid-sentence if the first runs past the limit.
-    sentences = re.match(r"(?s).*[.!?][\"”’)]*(?=\s)", body[: DESCRIPTION_CHARACTERS + 1])
-    opening = body if len(body) <= DESCRIPTION_CHARACTERS else sentences[0] if sentences else body[:DESCRIPTION_CHARACTERS]
-    return {**{key: article[key] for key in ("id", "url", "title", "published", "size")}, "description": opening}
+    return {**{key: article[key] for key in ("id", "url", "title", "published", "size")},
+            "description": articles.opening(article["text"].split("\n", 1)[1])}
 
 
 def saved_listing(article_id):
@@ -477,6 +441,26 @@ async def lesswrong_feed(request):
     return Response(xml, media_type="application/rss+xml")
 
 
+def readings_feed(request):
+    """The podcast of the readings add_reading.py published, newest first."""
+    check_token(request)
+    readings = sorted((json.loads(path.read_text()) for path in (STORE / "readings").glob("*.json")), key=lambda r: r["published"], reverse=True)
+    base = f"https://{request.url.netloc}/{TOKEN}/readings"
+    items = [{**r, "guid": f"reading-{r['id']}", "link": r["link"] or f"{base}/{r['id']}.pdf", "url": f"{base}/{r['id']}.mp3"} for r in readings]
+    return Response(podcast.feed_xml(title="Adrian's Readings", link=f"{base}/feed.xml", description="Pages and PDFs picked by hand, read aloud.",
+                                     author="Articlecast", image=None, items=items), media_type="application/rss+xml")
+
+
+def reading_file(request):
+    """A reading's finished audio, or the PDF of one that was uploaded."""
+    check_token(request)
+    name = f"{request.path_params['id']}.{request.path_params['type']}"
+    path = STORE / "readings" / name
+    if not re.fullmatch(r"[0-9a-f]{16}\.(mp3|pdf)", name) or not path.exists():
+        raise HTTPException(404)
+    return FileResponse(path)
+
+
 def byte_range(header, size):
     """Parses a single-range `bytes=` header into a half-open [start, stop) range."""
     if not header:
@@ -529,6 +513,7 @@ async def lifespan(app):
     (STORE / "feeds").mkdir(parents=True, exist_ok=True)
     (STORE / "substack").mkdir(parents=True, exist_ok=True)
     (STORE / "lesswrong").mkdir(parents=True, exist_ok=True)
+    (STORE / "readings").mkdir(parents=True, exist_ok=True)
     app.state.silent_frame = await encode_silent_frame()
     app.state.library = Library()
     app.state.syntheses = {}
@@ -543,6 +528,8 @@ logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s %(message
 app = Starlette(lifespan=lifespan, routes=[
     Route("/{token}/rss/feed.xml", feed),
     Route("/{token}/rss/import", import_archive, methods=["POST"]),
+    Route("/{token}/readings/feed.xml", readings_feed),
+    Route("/{token}/readings/{id}.{type}", reading_file, methods=["GET", "HEAD"]),
     Route("/{token}/audio/{id}.mp3", audio, methods=["GET", "HEAD"]),
     Route("/substack/{source}/feed.xml", substack_feed),
     Route("/{token}/substack/{source}/feed.xml", substack_feed),
