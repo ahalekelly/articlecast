@@ -55,9 +55,9 @@ SELECT = """You prepare documents to be read aloud. You get images of a document
 
 title: the document's title, or empty if these pages don't show it.
 
-blocks: every block of the main text and its headings, in reading order, including appendices that are prose. Leave out the title, page headers and footers, page numbers, author names and affiliations, tables of contents, tables, figure labels, captions, footnotes, reference lists, acknowledgements and indexes. Never leave out a main text paragraph, or the part of one that continues from or onto another column or page.
+blocks: every block of the main text and its headings, in reading order, including appendices that are prose. Leave out the title, page headers and footers, page numbers, author names and affiliations, tables of contents, tables, figure labels, captions, footnotes, reference lists, acknowledgements, indexes, and front matter about the publisher, series or author. Never leave out a main text paragraph, or the part of one that continues from or onto another column or page.
 
-swaps, for each block: the pieces that can't be read aloud as extracted, each copied exactly from the block, with what to read instead. Swap mathematical notation and equations for the words a reader would say, going by the page image where the extracted symbols are garbled. Swap citation markers such as "[12]" or "(Smith et al., 2020)", for an empty string, and a word with a footnote marker, such as "dataset2", for the word without it, but keep names that are part of the sentence. Fix text the program misread from a scan. Change nothing else.
+swaps, for each block: the pieces that can't be read aloud as extracted, each copied exactly from the block, with what to read instead. Swap mathematical notation and equations for the words a reader would say, going by the page image where the extracted symbols are garbled. Swap citation markers such as "[12]" or "(Smith et al., 2020)", for an empty string, and a word with a footnote marker, such as "dataset2", for the word without it, but keep punctuation, and names that are part of the sentence. Fix text the program misread from a scan. Change nothing else.
 
 figures: each figure, photo, chart or diagram, but not tables, equations, or decoration such as logos. Give the page number, the figure's number such as "Figure 2" (empty if it has none), its caption cut to a short title, and the box that encloses the whole figure including its axis labels, legend and subfigure labels, but not the caption or body text. Box coordinates are pixels of that page's image from its top left corner. Treat subfigures that share a caption as one figure."""
 
@@ -79,16 +79,19 @@ sonnet_slots = asyncio.Semaphore(4)
 def block_text(block):
     """A block's text on one line."""
     lines = "\n".join("".join(span["text"] for span in line["spans"]).strip() for line in block["lines"])
+    lines = re.sub(r"[\x00-\x08\u200b\ufeff]", "", lines)  # invisible layout characters
     return re.sub(r"(?<=\w)-\n(?=[a-z])", "", lines).replace("\n", " ").strip()
 
 
 def page_blocks(page):
+    """The text of each block on the page, with each item of a bulleted list as a block."""
     flags = pymupdf.TEXTFLAGS_DICT & ~pymupdf.TEXT_PRESERVE_LIGATURES & ~pymupdf.TEXT_PRESERVE_IMAGES
     characters = len(page.get_text().strip())
     mostly_image = any(abs(pymupdf.Rect(image["bbox"]) & page.rect) > abs(page.rect) / 2 for image in page.get_image_info())
     scanned = characters == 0 or (characters < SCAN_CHARACTERS and mostly_image)
     textpage = page.get_textpage_ocr(flags=flags, dpi=300, full=True) if scanned else page.get_textpage(flags=flags)
-    return [text for block in page.get_text("dict", textpage=textpage)["blocks"] if (text := block_text(block))]
+    return [text for block in page.get_text("dict", textpage=textpage)["blocks"] if "lines" in block
+            for item in re.split(r"(?=•)", block_text(block)) if (text := item.strip()) not in ("", "•")]
 
 
 def page_scale(page):
@@ -145,6 +148,8 @@ def swap_text(text, extracted, read):
     is a number found more than once."""
     pattern = r"(?<!\w)" * extracted[:1].isalnum() + re.escape(extracted) + r"(?!\w)" * extracted[-1:].isalnum()
     found = len(re.findall(pattern, text)) if extracted else 0
+    if not read and (marker := re.fullmatch(r"\s*\d+([.,;:])\s*", extracted)):
+        read = marker[1] + " "  # punctuation after a footnote number belongs to the sentence
     return None if not found or (found > 1 and extracted.isdigit()) else re.sub(pattern, lambda _: read, text)
 
 
@@ -162,7 +167,7 @@ async def extract_pdf(pdf, folder):
             swapped = swap_text(text, swap["extracted"], swap["read"])
             changes.append(f"page {page}, {'could not read' if swapped is None else 'read'} as {swap['read']!r}: {swap['extracted']}")
             text = text if swapped is None else swapped
-        text = re.sub(r"\s+([.,;:)])", r"\1", " ".join(text.split()))
+        text = " ".join(text.split())
         if not text:
             continue
         # Text that doesn't end a sentence continues in the next block, past a column, page or equation.
@@ -171,6 +176,7 @@ async def extract_pdf(pdf, folder):
         else:
             lines.append(text)
             line_pages.append(page)
+        lines[-1] = re.sub(r"\s+([.,;:)])", r"\1", lines[-1])
         after_text = choice["kind"] == "text"
     changes += [f"page {page}, left out: {text}" for number, (page, text) in blocks.items() if number not in read]
 
