@@ -10,7 +10,8 @@ reading.md holds the title on its first line, then a paragraph or heading per li
 `![Caption](file.jpg)` shows that image, under that chapter title, from the next paragraph until the next image.
 
 A PDF's words come from the PDF itself, or from OCR for a scanned page. Claude Sonnet, through the Claude Code CLI,
-picks the blocks of text to read, rewords notation that can't be read as written, and finds the figures. `publish` uses the voice,
+picks the blocks of text to read, rewords notation that can't be read as written, and finds the figures. Footnotes
+that do more than cite sources are read after the sentence they belong to. `publish` uses the voice,
 keys and bucket of the deployed Cloud Run service, through gcloud, and keeps the audio of each request in the
 folder, so publishing again after an edit or a failure only reads what changed.
 """
@@ -48,6 +49,9 @@ SCAN_CHARACTERS = 300  # a page that is mostly an image and has less text than t
 IMAGE = re.compile(r"!\[(.*?)\]\((\S+?)\)")
 # Trafilatura puts links with spaces or parentheses in angle brackets.
 EXTRACTED_IMAGE = re.compile(r"!\[(.*?)\]\((?:<(.*?)>|(\S+?))\)")
+# A footnote's mark in the text is the character this far past its block number, in a private-use plane.
+MARK_BASE = 0xF0000
+MARK = "[\U000F0000-\U000FFFFD]"
 PCM_BYTES_PER_SECOND = 48000
 PARALLEL_REQUESTS = 3
 
@@ -55,7 +59,11 @@ SELECT = """You prepare documents to be read aloud. You get images of a document
 
 title: the document's title, or empty if these pages don't show it.
 
-blocks: every block of the main text and its headings, in reading order, including appendices that are prose. Leave out the title, page headers and footers, page numbers, author names and affiliations, tables of contents, tables, figure labels, captions, footnotes, reference lists, acknowledgements, indexes, and front matter about the publisher, series or author. Never leave out a main text paragraph, or the part of one that continues from or onto another column or page.
+blocks: every block of the main text and its headings, in reading order, including appendices that are prose. Leave out the title, page headers and footers, page numbers, author names and affiliations, tables of contents, tables, figure labels, captions, reference lists, acknowledgements, indexes, and front matter about the publisher, series or author. Never leave out a main text paragraph, or the part of one that continues from or onto another column or page.
+
+kind, for each block: "heading", "text", or "footnote". Include a footnote or endnote only if it explains or adds something in sentences of its own, and swap its number and its source citations for empty strings. Leave out one that only names sources, however long. A footnote that continues in another block or page has several blocks.
+
+marked, for a footnote's first block: the words of the main text that its marker follows, with the marker, copied exactly from the block they are in, long enough to appear only once there, such as "used the dataset2" or "failed.3". Empty for every other block.
 
 swaps, for each block: the pieces that can't be read aloud as extracted, each copied exactly from the block, with what to read instead. Swap mathematical notation and equations for the words a reader would say, going by the page image where the extracted symbols are garbled. Swap citation markers such as "[12]" or "(Smith et al., 2020)", for an empty string, and a word with a footnote marker, such as "dataset2", for the word without it, but keep punctuation, and names that are part of the sentence. Fix text the program misread from a scan. Change nothing else.
 
@@ -70,29 +78,46 @@ TEXT, NUMBER = {"type": "string"}, {"type": "integer"}
 BOX = ("left", "top", "right", "bottom")
 SELECTION = {"type": "object", "required": ["title", "blocks", "figures"], "properties": {
     "title": TEXT,
-    "blocks": object_list(block=NUMBER, kind={"enum": ["heading", "text"]}, swaps=object_list(extracted=TEXT, read=TEXT)),
+    "blocks": object_list(block=NUMBER, kind={"enum": ["heading", "text", "footnote"]}, marked=TEXT, swaps=object_list(extracted=TEXT, read=TEXT)),
     "figures": object_list(page=NUMBER, number=TEXT, caption=TEXT, **dict.fromkeys(BOX, NUMBER))}}
 
 sonnet_slots = asyncio.Semaphore(4)
 
 
-def block_text(block):
-    """A block's text on one line."""
-    lines = "\n".join("".join(span["text"] for span in line["spans"]).strip() for line in block["lines"])
-    lines = re.sub(r"[\x00-\x08\u200b\ufeff]", "", lines)  # invisible layout characters
-    lines = re.sub(r"\xad\s*(\n|$)", r"-\1", lines).replace("\xad", "")  # soft hyphens show only at a line's end
-    return re.sub(r"(?<=\w)-\n(?=[a-z])", "", lines).replace("\n", " ").strip()
+def joined(lines):
+    """The text of a block's lines on one line."""
+    text = re.sub(r"[\x00-\x08\u200b\ufeff]", "", "\n".join(line.strip() for line in lines))  # invisible layout characters
+    text = re.sub(r"\xad\s*(\n|$)", r"-\1", text).replace("\xad", "")  # soft hyphens show only at a line's end
+    return " ".join(re.sub(r"(?<=\w)-\n(?=[a-z])", "", text).split())
+
+
+def continued(text, rest):
+    """`text` and the `rest` of it from the next block, rejoining a word hyphenated between them."""
+    return text[:-1] + rest if re.search(r"\w-$", text) and rest[0].islower() else f"{text} {rest}"
+
+
+def starts_footnote(spans):
+    number = re.match(r"\s*\d{1,3}(\s*)", spans[0]["text"])
+    return bool(number) and ("\t" in number[1] or (spans[0]["text"].strip().isdigit() and (
+        spans[0]["flags"] & pymupdf.TEXT_FONT_SUPERSCRIPT or spans[1:] and spans[1]["text"].startswith("\t"))))
 
 
 def page_blocks(page):
-    """The text of each block on the page, with each item of a bulleted list as a block."""
+    """The text of each block on the page, with each footnote and item of a bulleted list as a block."""
     flags = pymupdf.TEXTFLAGS_DICT & ~pymupdf.TEXT_PRESERVE_LIGATURES & ~pymupdf.TEXT_PRESERVE_IMAGES
     characters = len(page.get_text().strip())
     mostly_image = any(abs(pymupdf.Rect(image["bbox"]) & page.rect) > abs(page.rect) / 2 for image in page.get_image_info())
     scanned = characters == 0 or (characters < SCAN_CHARACTERS and mostly_image)
     textpage = page.get_textpage_ocr(flags=flags, dpi=300, full=True) if scanned else page.get_textpage(flags=flags)
-    return [text for block in page.get_text("dict", textpage=textpage)["blocks"] if "lines" in block
-            for item in re.split(r"(?=•)", block_text(block)) if (text := item.strip()) not in ("", "•")]
+    texts = []
+    for block in page.get_text("dict", textpage=textpage)["blocks"]:
+        parts = [[]]
+        for spans in (line["spans"] for line in block.get("lines", []) if line["spans"]):
+            if starts_footnote(spans):
+                parts.append([])
+            parts[-1].append("".join(span["text"] for span in spans))
+        texts += [item.strip() for part in parts for item in re.split(r"(?=•)", joined(part))]
+    return [text for text in texts if text not in ("", "•")]
 
 
 def page_scale(page):
@@ -154,6 +179,22 @@ def swap_text(text, extracted, read):
     return None if not found or (found > 1 and extracted.isdigit()) else re.sub(pattern, lambda _: read, text)
 
 
+def insert_notes(line, notes):
+    """Puts each footnote after the sentence its mark is in or follows."""
+    for mark in reversed(list(re.finditer(MARK, line))):
+        before, after = line[: mark.start()], line[mark.end() :]
+        note = notes.get(ord(mark[0]) - MARK_BASE)
+        if note is None:  # only citations, so nothing is left to read
+            line = before + after
+            continue
+        if not re.search(rf"[.!?][\"”’)]*{MARK}*$", before):
+            # Marks inside the rest of the sentence stay in it.
+            sentence = re.match(rf"(?s).*?[.!?][\"”’)]*(?=\s|{MARK}|$)", after)
+            before, after = before + (sentence[0] if sentence else after), after[len(sentence[0]) :] if sentence else ""
+        line = f"{before} Footnote: {re.sub(r'(?<![.!?])$', '.', note)} End of footnote. {after.strip()}".strip()
+    return line
+
+
 async def extract_pdf(pdf, folder):
     document = pymupdf.open(stream=pdf, filetype="pdf")
     blocks = dict(enumerate(((page.number + 1, text) for page in document for text in page_blocks(page)), 1))
@@ -161,8 +202,22 @@ async def extract_pdf(pdf, folder):
 
     title = next((selection["title"] for selection in selections if selection["title"]), "Untitled")
     lines, line_pages, changes, read, after_text = [title], [0], [], set(), False
-    for choice in (choice for selection in selections for choice in selection["blocks"]):
+    choices = [choice for selection in selections for choice in selection["blocks"]]
+    notes, note = {}, None
+    marks = {}  # block number -> the marked words and block number of each of its footnotes
+    for choice in choices:
+        if choice["kind"] == "footnote" and choice["marked"]:
+            page = blocks[choice["block"]][0]
+            places = [c["block"] for c in choices if c["kind"] != "footnote" and abs(blocks[c["block"]][0] - page) <= 1 and choice["marked"] in blocks[c["block"]][1]]
+            if places:
+                marks.setdefault(min(places, key=lambda block: abs(blocks[block][0] - page)), []).append((choice["marked"], choice["block"]))
+            else:
+                changes.append(f"page {page}, footnote left out, its mark not found: {choice['marked']}")
+    for choice in choices:
         page, text = blocks[choice["block"]]
+        # From the last to the first, so each position still holds.
+        for position, number in sorted(((text.index(marked) + len(marked), number) for marked, number in marks.get(choice["block"], [])), reverse=True):
+            text = text[:position] + chr(MARK_BASE + number) + text[position:]
         read.add(choice["block"])
         for swap in sorted(choice["swaps"], key=lambda swap: -len(swap["extracted"])):  # "√dk" before "dk"
             swapped = swap_text(text, swap["extracted"], swap["read"])
@@ -171,9 +226,17 @@ async def extract_pdf(pdf, folder):
         text = " ".join(text.split())
         if not text:
             continue
+        if choice["kind"] == "footnote":
+            if choice["marked"]:
+                note = choice["block"]
+            elif note is None or re.match(r"\d{1,3}\s", blocks[choice["block"]][1]):
+                changes.append(f"page {page}, footnote left out, its mark not given: {text}")
+                continue
+            notes[note] = continued(notes[note], text) if note in notes else text
+            continue
         # Text that doesn't end a sentence continues in the next block, past a column, page or equation.
-        if after_text and choice["kind"] == "text" and not re.search(r"[.!?:][\"”’)]*$", lines[-1]) and not re.match(r"[-•*]\s", text):
-            lines[-1] = lines[-1][:-1] + text if re.search(r"\w-$", lines[-1]) and text[0].islower() else f"{lines[-1]} {text}"
+        if after_text and choice["kind"] == "text" and not re.search(rf"[.!?:][\"”’)]*{MARK}*$", lines[-1]) and not re.match(r"[-•*]\s", text):
+            lines[-1] = continued(lines[-1], text)
         else:
             lines.append(text)
             line_pages.append(page)
@@ -181,6 +244,7 @@ async def extract_pdf(pdf, folder):
         after_text = choice["kind"] == "text"
     changes += [f"page {page}, left out: {text}" for number, (page, text) in blocks.items() if number not in read]
 
+    lines = [insert_notes(line, notes) for line in lines]
     if len(lines) == 1:
         raise SystemExit("found no main text in the PDF")
 
