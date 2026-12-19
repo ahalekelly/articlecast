@@ -80,6 +80,7 @@ def block_text(block):
     """A block's text on one line."""
     lines = "\n".join("".join(span["text"] for span in line["spans"]).strip() for line in block["lines"])
     lines = re.sub(r"[\x00-\x08\u200b\ufeff]", "", lines)  # invisible layout characters
+    lines = re.sub(r"\xad\s*(\n|$)", r"-\1", lines).replace("\xad", "")  # soft hyphens show only at a line's end
     return re.sub(r"(?<=\w)-\n(?=[a-z])", "", lines).replace("\n", " ").strip()
 
 
