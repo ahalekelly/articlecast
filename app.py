@@ -18,6 +18,7 @@ import re
 import shutil
 import time
 from calendar import timegm
+from urllib.parse import urlsplit
 
 import aiohttp
 import feedparser
@@ -381,8 +382,10 @@ def feed_xml(base, channel, listings, substack_image, substack_episodes):
               **(substack_episodes.get(a["id"]) or articles.enclosure(a, f"{base}/{TOKEN}/audio"))}
              for a in listings]
     image = substack_image or channel.get("image", {}).get("href")
-    return podcast.feed_xml(title=channel["title"], link=channel.get("link", base), description=channel.get("subtitle", ""),
-                            author=channel.get("author", channel["title"]), image=image, items=items)
+    link = channel.get("link", base)
+    title = channel["title"] or urlsplit(link).hostname
+    return podcast.feed_xml(title=title, link=link, description=channel.get("subtitle", ""),
+                            author=channel.get("author", title), image=image, items=items)
 
 
 def check_token(request):
