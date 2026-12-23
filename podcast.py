@@ -3,15 +3,17 @@
 from email.utils import formatdate
 from xml.sax.saxutils import escape, quoteattr
 
+import artwork
+
 
 def notes(description, link):
     """An episode's notes in HTML: its link, then its description, a paragraph per line."""
     return f"<p><a href={quoteattr(link)}>{escape(link)}</a></p>" + "".join(f"<p>{escape(line)}</p>" for line in description.split("\n") if line)
 
 
-def feed_xml(title, link, description, author, image, items):
-    """Each item has a title, description (plain text, possibly empty), link, guid, published time, and an
-    enclosure url, size, and duration."""
+def feed_xml(server, title, link, description, author, image, items):
+    """A feed without an `image` gets a cover drawn by `server`. Each item has a title, description (plain text,
+    possibly empty), link, guid, published time, and an enclosure url, size, and duration."""
     episodes = "".join(f"""
     <item>
       <title>{escape(i["title"])}</title>
@@ -29,8 +31,8 @@ def feed_xml(title, link, description, author, image, items):
     <link>{escape(link)}</link>
     <description>{escape(description)}</description>
     <language>en-us</language>
-    <itunes:author>{escape(author)}</itunes:author>{f'''
-    <itunes:image href="{escape(image)}"/>''' if image else ""}
+    <itunes:author>{escape(author)}</itunes:author>
+    <itunes:image href="{escape(image or artwork.cover_url(server, title))}"/>
     <itunes:explicit>false</itunes:explicit>{episodes}
   </channel>
 </rss>

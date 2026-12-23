@@ -30,6 +30,7 @@ from starlette.responses import FileResponse, RedirectResponse, Response, Stream
 from starlette.routing import Route
 
 import articles
+import artwork
 import lesswrong
 import money_stuff
 import pages
@@ -392,7 +393,7 @@ def feed_xml(base, channel, listings, substack_image, substack_episodes):
     image = substack_image or channel.get("image", {}).get("href")
     link = channel.get("link", base)
     title = channel["title"] or urlsplit(link).hostname
-    return podcast.feed_xml(title=title, link=link, description=channel.get("subtitle", ""),
+    return podcast.feed_xml(base, title=title, link=link, description=channel.get("subtitle", ""),
                             author=channel.get("author", title), image=image, items=items)
 
 
@@ -408,7 +409,7 @@ async def feed(request):
     mailbox = request.query_params.get("money_stuff")
     channel, listings = await state.library.recent(state.http, request.query_params["url"], mailbox)
     if mailbox:
-        channel = {**channel, "title": money_stuff.TITLE}
+        channel = {**channel, "title": money_stuff.TITLE, "image": {"href": money_stuff.ARTWORK}}
     publication = request.query_params.get("substack")
     image, episodes = await substack.crossposts(state.http, STORE / "substack", publication, base, listings) if publication else (None, {})
     return Response(feed_xml(base, channel, listings, image, episodes), media_type="application/rss+xml")
@@ -451,7 +452,7 @@ async def tokenless_audio(request):
 
 
 async def lesswrong_feed(request):
-    xml = await lesswrong.feed_xml(request.app.state.http, STORE / "lesswrong", request.path_params["slug"], *read_aloud_audio(request))
+    xml = await lesswrong.feed_xml(request.app.state.http, STORE / "lesswrong", request.path_params["slug"], f"https://{request.url.netloc}", *read_aloud_audio(request))
     return Response(xml, media_type="application/rss+xml")
 
 
@@ -461,8 +462,16 @@ def readings_feed(request):
     readings = sorted((json.loads(path.read_text()) for path in (STORE / "readings").glob("*.json")), key=lambda r: r["published"], reverse=True)
     base = f"https://{request.url.netloc}/{TOKEN}/readings"
     items = [{**r, "guid": f"reading-{r['id']}", "link": r["link"] or f"{base}/{r['id']}.pdf", "url": f"{base}/{r['id']}.mp3"} for r in readings]
-    return Response(podcast.feed_xml(title="Adrian's Readings", link=f"{base}/feed.xml", description="Pages and PDFs picked by hand, read aloud.",
+    return Response(podcast.feed_xml(f"https://{request.url.netloc}", title="Adrian's Readings", link=f"{base}/feed.xml", description="Pages and PDFs picked by hand, read aloud.",
                                      author="Articlecast", image=None, items=items), media_type="application/rss+xml")
+
+
+def cover(request):
+    """The cover of a podcast whose source has no artwork. Public, as public feeds have covers too."""
+    title = request.path_params["title"]
+    if len(title) > 200:
+        raise HTTPException(404)
+    return Response(artwork.cover(title), media_type="image/png", headers={"Cache-Control": "public, max-age=604800"})
 
 
 def reading_file(request):
@@ -547,6 +556,7 @@ app = Starlette(lifespan=lifespan, routes=[
     Route("/{token}/audio/{id}.mp3", audio, methods=["GET", "HEAD"]),
     Route("/substack/{source}/feed.xml", substack_feed),
     Route("/{token}/substack/{source}/feed.xml", substack_feed),
+    Route("/artwork/{title:path}.png", cover, methods=["GET", "HEAD"]),
     Route("/audio/{id}.mp3", tokenless_audio, methods=["GET", "HEAD"]),
     Route("/substack/podcast/{upload:uuid}.mp3", substack_podcast, methods=["GET", "HEAD"]),
     Route("/lesswrong/{slug}/feed.xml", lesswrong_feed),

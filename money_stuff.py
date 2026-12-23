@@ -9,6 +9,7 @@ import articles
 import pages
 
 TITLE = "Money Stuff - Matt Levine"
+ARTWORK = "https://assets.bwbx.io/images/users/iqjWHBFdfxIU/iNQzZYQrVPZA/v0/1400x1400.jpg"
 SUBJECT = "Money Stuff: "
 NOTE = re.compile(r"\[(\d+)\] ?")
 

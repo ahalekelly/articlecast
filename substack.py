@@ -349,4 +349,4 @@ async def feed_xml(http, store, source, server, article_audio_base, private):
                  else articles.read_aloud_episode(title, post["article"], article_audio_base, private))}
              for post in posts if (post["size"] if post["audio_url"] else post["article"]) and (private or post["audience"] == "everyone")
              for title in [f"Preview: {episode_title(post)}" if preview(post, subscriptions) else episode_title(post)]]
-    return podcast.feed_xml(**channel, items=items)
+    return podcast.feed_xml(server, **channel, items=items)
