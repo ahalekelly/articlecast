@@ -8,6 +8,7 @@ import feedparser
 import articles
 import pages
 
+TITLE = "Money Stuff - Matt Levine"
 SUBJECT = "Money Stuff: "
 NOTE = re.compile(r"\[(\d+)\] ?")
 

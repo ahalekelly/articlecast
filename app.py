@@ -405,7 +405,10 @@ async def feed(request):
     check_token(request)
     state = request.app.state
     base = f"https://{request.url.netloc}"
-    channel, listings = await state.library.recent(state.http, request.query_params["url"], request.query_params.get("money_stuff"))
+    mailbox = request.query_params.get("money_stuff")
+    channel, listings = await state.library.recent(state.http, request.query_params["url"], mailbox)
+    if mailbox:
+        channel = {**channel, "title": money_stuff.TITLE}
     publication = request.query_params.get("substack")
     image, episodes = await substack.crossposts(state.http, STORE / "substack", publication, base, listings) if publication else (None, {})
     return Response(feed_xml(base, channel, listings, image, episodes), media_type="application/rss+xml")
