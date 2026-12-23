@@ -390,9 +390,11 @@ def feed_xml(base, channel, listings, substack_image, substack_episodes):
     items = [{"title": a["title"], "description": a["description"], "link": a["url"], "guid": a["id"], "published": a["published"],
               **(substack_episodes.get(a["id"]) or articles.enclosure(a, f"{base}/{TOKEN}/audio"))}
              for a in listings]
-    image = substack_image or channel.get("image", {}).get("href")
+    # WordPress.com feeds link a 32-pixel copy of the blog's icon, or WordPress's own logo if it has none.
+    icon = channel.get("image", {}).get("href", "").split("?w=")[0]
+    image = substack_image or (icon if not icon.endswith("wp.com/i/webclip.png") else None)
     link = channel.get("link", base)
-    title = channel["title"] or urlsplit(link).hostname
+    title = channel["title"].strip("*") or urlsplit(link).hostname  # some titles are in Markdown emphasis
     return podcast.feed_xml(base, title=title, link=link, description=channel.get("subtitle", ""),
                             author=channel.get("author", title), image=image, items=items)
 
