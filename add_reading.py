@@ -49,9 +49,6 @@ SCAN_CHARACTERS = 300  # a page that is mostly an image and has less text than t
 IMAGE = re.compile(r"!\[(.*?)\]\((\S+?)\)")
 # Trafilatura puts links with spaces or parentheses in angle brackets.
 EXTRACTED_IMAGE = re.compile(r"!\[(.*?)\]\((?:<(.*?)>|(\S+?))\)")
-# A footnote's mark in the text is the character this far past its block number, in a private-use plane.
-MARK_BASE = 0xF0000
-MARK = "[\U000F0000-\U000FFFFD]"
 PCM_BYTES_PER_SECOND = 48000
 PARALLEL_REQUESTS = 3
 
@@ -179,22 +176,6 @@ def swap_text(text, extracted, read):
     return None if not found or (found > 1 and extracted.isdigit()) else re.sub(pattern, lambda _: read, text)
 
 
-def insert_notes(line, notes):
-    """Puts each footnote after the sentence its mark is in or follows."""
-    for mark in reversed(list(re.finditer(MARK, line))):
-        before, after = line[: mark.start()], line[mark.end() :]
-        note = notes.get(ord(mark[0]) - MARK_BASE)
-        if note is None:  # only citations, so nothing is left to read
-            line = before + after
-            continue
-        if not re.search(rf"[.!?][\"”’)]*{MARK}*$", before):
-            # Marks inside the rest of the sentence stay in it.
-            sentence = re.match(rf"(?s).*?[.!?][\"”’)]*(?=\s|{MARK}|$)", after)
-            before, after = before + (sentence[0] if sentence else after), after[len(sentence[0]) :] if sentence else ""
-        line = f"{before} Footnote: {re.sub(r'(?<![.!?])$', '.', note)} End of footnote. {after.strip()}".strip()
-    return line
-
-
 async def extract_pdf(pdf, folder):
     document = pymupdf.open(stream=pdf, filetype="pdf")
     blocks = dict(enumerate(((page.number + 1, text) for page in document for text in page_blocks(page)), 1))
@@ -217,7 +198,7 @@ async def extract_pdf(pdf, folder):
         page, text = blocks[choice["block"]]
         # From the last to the first, so each position still holds.
         for position, number in sorted(((text.index(marked) + len(marked), number) for marked, number in marks.get(choice["block"], [])), reverse=True):
-            text = text[:position] + chr(MARK_BASE + number) + text[position:]
+            text = text[:position] + chr(pages.MARK_BASE + number) + text[position:]
         read.add(choice["block"])
         for swap in sorted(choice["swaps"], key=lambda swap: -len(swap["extracted"])):  # "√dk" before "dk"
             swapped = swap_text(text, swap["extracted"], swap["read"])
@@ -235,7 +216,7 @@ async def extract_pdf(pdf, folder):
             notes[note] = continued(notes[note], text) if note in notes else text
             continue
         # Text that doesn't end a sentence continues in the next block, past a column, page or equation.
-        if after_text and choice["kind"] == "text" and not re.search(rf"[.!?:][\"”’)]*{MARK}*$", lines[-1]) and not re.match(r"[-•*]\s", text):
+        if after_text and choice["kind"] == "text" and not re.search(rf"[.!?:][\"”’)]*{pages.MARK}*$", lines[-1]) and not re.match(r"[-•*]\s", text):
             lines[-1] = continued(lines[-1], text)
         else:
             lines.append(text)
@@ -244,7 +225,7 @@ async def extract_pdf(pdf, folder):
         after_text = choice["kind"] == "text"
     changes += [f"page {page}, left out: {text}" for number, (page, text) in blocks.items() if number not in read]
 
-    lines = [insert_notes(line, notes) for line in lines]
+    lines = [pages.insert_notes(line, notes) for line in lines]
     if len(lines) == 1:
         raise SystemExit("found no main text in the PDF")
 

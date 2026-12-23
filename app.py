@@ -31,6 +31,7 @@ from starlette.routing import Route
 
 import articles
 import lesswrong
+import money_stuff
 import pages
 import podcast
 import substack
@@ -74,13 +75,15 @@ class Library:
         self.feeds = {}  # feed URL -> (time refreshed, channel, articles)
         self.lock = asyncio.Lock()
 
-    async def recent(self, http, feed_url):
+    async def recent(self, http, feed_url, mailbox):
         async with self.lock:
             if feed_url not in self.feeds or time.time() - self.feeds[feed_url][0] > FEED_REFRESH_SECONDS:
-                self.feeds[feed_url] = (time.time(), *await self.refresh(http, feed_url))
+                self.feeds[feed_url] = (time.time(), *await self.refresh(http, feed_url, mailbox))
             return self.feeds[feed_url][1:]
 
-    async def refresh(self, http, feed_url):
+    async def refresh(self, http, feed_url, mailbox):
+        """With a `mailbox`, the text of articles comes from the Money Stuff emails it received, not from their pages;
+        issues whose email hasn't arrived are left out until it does."""
         async with http.get(feed_url) as response:
             response.raise_for_status()
             parsed = feedparser.parse(await response.read())
@@ -92,11 +95,16 @@ class Library:
             if entry.link not in known:
                 entries[entry.link] = (entry.get("title", entry.link), timegm(published) if published else time.time())
 
+        if mailbox and entries:
+            emails = await money_stuff.emails(http, mailbox)
+            entries = {url: (title, published) for url, (title, published) in entries.items() if title in emails}
+
         async def load(url):
             if article_path(articles.article_id(url)).exists():
                 return saved_listing(articles.article_id(url))
             title, published = entries[url]
-            return save_page(url, title, published, await fetch_page(http, url))
+            text = money_stuff.issue_text(emails[title]) if mailbox else (await fetch_page(http, url)).text
+            return save_article(url, title, published, text)
 
         added = await gather_logged(load, list(entries))
         if added:
@@ -133,7 +141,7 @@ class Library:
                 raise ValueError("no title or publish date")
             # Pages often title themselves "<post> • <site>".
             title = re.sub(rf"\s+[-–—|•·:]\s+{re.escape(document.sitename)}$", "", document.title) if document.sitename else document.title
-            return save_page(url, title, timegm(datetime.date.fromisoformat(document.date).timetuple()), document)
+            return save_article(url, title, timegm(datetime.date.fromisoformat(document.date).timetuple()), document.text)
 
         added = [a for a in await gather_logged(load, urls) if a["published"] >= since]
         async with self.lock:
@@ -167,8 +175,8 @@ async def fetch_page(http, url):
     return await asyncio.to_thread(pages.extract, lxml.html.fromstring(html), url)
 
 
-def save_page(url, title, published, document):
-    speech = f"{title}.\n{document.text}"
+def save_article(url, title, published, text):
+    speech = f"{title}.\n{text}"
     return listing({**articles.save(url, title, published, len(speech.split()), {"text": speech}), "text": speech})
 
 
@@ -397,7 +405,7 @@ async def feed(request):
     check_token(request)
     state = request.app.state
     base = f"https://{request.url.netloc}"
-    channel, listings = await state.library.recent(state.http, request.query_params["url"])
+    channel, listings = await state.library.recent(state.http, request.query_params["url"], request.query_params.get("money_stuff"))
     publication = request.query_params.get("substack")
     image, episodes = await substack.crossposts(state.http, STORE / "substack", publication, base, listings) if publication else (None, {})
     return Response(feed_xml(base, channel, listings, image, episodes), media_type="application/rss+xml")

@@ -1,8 +1,14 @@
 """The main text of web pages."""
 
+import re
+
 import lxml.etree
 import lxml.html
 import trafilatura
+
+# A footnote's mark in the text is the character this far past its number, in a private-use plane.
+MARK_BASE = 0xF0000
+MARK = "[\U000F0000-\U000FFFFD]"
 
 
 def extract(root, url, images=False):
@@ -52,3 +58,21 @@ def wrap_loose_text(root):
                     paragraph.text, child.tail = child.tail, None
                     child.addnext(paragraph)
     return root
+
+
+def insert_notes(line, notes):
+    """Puts each footnote after the sentence its mark is in or follows."""
+    for mark in reversed(list(re.finditer(MARK, line))):
+        before, after = line[: mark.start()], line[mark.end() :]
+        note = notes.get(ord(mark[0]) - MARK_BASE)
+        if note is None:  # only citations, so nothing is left to read
+            line = before + after
+            continue
+        closing = re.match(r"[\"”’)]*", after)[0]
+        before, after = before + closing, after[len(closing) :]
+        if not re.search(rf"[.!?][\"”’)]*{MARK}*[\"”’)]*$", before):
+            # Marks inside the rest of the sentence stay in it.
+            sentence = re.match(rf"(?s).*?[.!?][\"”’)]*(?=\s|{MARK}|$)", after)
+            before, after = before + (sentence[0] if sentence else after), after[len(sentence[0]) :] if sentence else ""
+        line = f"{before} Footnote: {re.sub(r'(?<![.!?])$', '.', note)} End of footnote. {after.strip()}".strip()
+    return line
