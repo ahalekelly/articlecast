@@ -11,6 +11,7 @@ Later downloads get the finished file.
 import asyncio
 import contextlib
 import datetime
+import gzip
 import json
 import logging
 import os
@@ -409,6 +410,16 @@ def feed_xml(base, channel, listings, substack_image, substack_episodes):
                             author=channel.get("author", title), image=image, items=items)
 
 
+def rss(request, xml):
+    """A feed, compressed if the client accepts that: Pocket Casts fetches each one many times a day."""
+    headers = {"Vary": "Accept-Encoding"}
+    body = xml.encode()
+    if "gzip" in request.headers.get("accept-encoding", ""):
+        body = gzip.compress(body, 6)
+        headers["Content-Encoding"] = "gzip"
+    return Response(body, media_type="application/rss+xml", headers=headers)
+
+
 def check_token(request):
     if request.path_params["token"] != TOKEN:
         raise HTTPException(404)
@@ -424,7 +435,7 @@ async def feed(request):
         channel = {**channel, "title": money_stuff.TITLE, "image": {"href": money_stuff.ARTWORK}}
     publication = request.query_params.get("substack")
     image, episodes = await substack.crossposts(state.http, STORE / "substack", publication, base, listings) if publication else (None, {})
-    return Response(feed_xml(base, channel, listings, image, episodes), media_type="application/rss+xml")
+    return rss(request, feed_xml(base, channel, listings, image, episodes))
 
 
 async def import_archive(request):
@@ -449,7 +460,7 @@ def read_aloud_audio(request):
 async def substack_feed(request):
     xml = await substack.feed_xml(request.app.state.http, STORE / "substack", request.path_params["source"], f"https://{request.url.netloc}",
                                  *read_aloud_audio(request))
-    return Response(xml, media_type="application/rss+xml")
+    return rss(request, xml)
 
 
 async def substack_podcast(request):
@@ -465,7 +476,7 @@ async def tokenless_audio(request):
 
 async def lesswrong_feed(request):
     xml = await lesswrong.feed_xml(request.app.state.http, STORE / "lesswrong", request.path_params["slug"], f"https://{request.url.netloc}", *read_aloud_audio(request))
-    return Response(xml, media_type="application/rss+xml")
+    return rss(request, xml)
 
 
 def readings_feed(request):
@@ -474,8 +485,8 @@ def readings_feed(request):
     readings = sorted((json.loads(path.read_text()) for path in (STORE / "readings").glob("*.json")), key=lambda r: r["published"], reverse=True)
     base = f"https://{request.url.netloc}/{TOKEN}/readings"
     items = [{**r, "guid": f"reading-{r['id']}", "link": r["link"] or f"{base}/{r['id']}.pdf", "url": f"{base}/{r['id']}.mp3"} for r in readings]
-    return Response(podcast.feed_xml(f"https://{request.url.netloc}", private=True, title="Adrian's Readings", link=f"{base}/feed.xml", description="Pages and PDFs picked by hand, read aloud.",
-                                     author="Articlecast", image=None, items=items), media_type="application/rss+xml")
+    return rss(request, podcast.feed_xml(f"https://{request.url.netloc}", private=True, title="Adrian's Readings", link=f"{base}/feed.xml", description="Pages and PDFs picked by hand, read aloud.",
+                                     author="Articlecast", image=None, items=items))
 
 
 def cover(request):
