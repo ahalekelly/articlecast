@@ -405,7 +405,7 @@ def feed_xml(base, channel, listings, substack_image, substack_episodes):
     image = substack_image or (icon if not icon.endswith("wp.com/i/webclip.png") else None)
     link = channel.get("link", base)
     title = channel["title"].strip("*") or urlsplit(link).hostname  # some titles are in Markdown emphasis
-    return podcast.feed_xml(base, title=title, link=link, description=channel.get("subtitle", ""),
+    return podcast.feed_xml(base, private=True, title=title, link=link, description=channel.get("subtitle", ""),
                             author=channel.get("author", title), image=image, items=items)
 
 
@@ -474,7 +474,7 @@ def readings_feed(request):
     readings = sorted((json.loads(path.read_text()) for path in (STORE / "readings").glob("*.json")), key=lambda r: r["published"], reverse=True)
     base = f"https://{request.url.netloc}/{TOKEN}/readings"
     items = [{**r, "guid": f"reading-{r['id']}", "link": r["link"] or f"{base}/{r['id']}.pdf", "url": f"{base}/{r['id']}.mp3"} for r in readings]
-    return Response(podcast.feed_xml(f"https://{request.url.netloc}", title="Adrian's Readings", link=f"{base}/feed.xml", description="Pages and PDFs picked by hand, read aloud.",
+    return Response(podcast.feed_xml(f"https://{request.url.netloc}", private=True, title="Adrian's Readings", link=f"{base}/feed.xml", description="Pages and PDFs picked by hand, read aloud.",
                                      author="Articlecast", image=None, items=items), media_type="application/rss+xml")
 
 

@@ -6,8 +6,9 @@ from xml.sax.saxutils import escape, quoteattr
 import artwork
 
 
-def feed_xml(server, title, link, description, author, image, items):
-    """A feed without an `image` gets a cover drawn by `server`. Each item has a title, notes (HTML, possibly
+def feed_xml(server, private, title, link, description, author, image, items):
+    """A `private` feed asks podcast directories not to list it: Pocket Casts shows anyone who finds a podcast its notes
+    and its episodes' addresses, which hold the token. A feed without an `image` gets a cover drawn by `server`. Each item has a title, notes (HTML, possibly
     empty), link, guid, published time, and an enclosure url, size, and duration."""
     episodes = "".join(f"""
     <item>
@@ -28,7 +29,8 @@ def feed_xml(server, title, link, description, author, image, items):
     <language>en-us</language>
     <itunes:author>{escape(author)}</itunes:author>
     <itunes:image href="{escape(image or artwork.cover_url(server, title))}"/>
-    <itunes:explicit>false</itunes:explicit>{episodes}
+    <itunes:explicit>false</itunes:explicit>
+    <itunes:block>{"Yes" if private else "No"}</itunes:block>{episodes}
   </channel>
 </rss>
 """
