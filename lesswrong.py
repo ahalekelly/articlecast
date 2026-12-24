@@ -123,6 +123,6 @@ async def feed_xml(http, store, slug, server, article_audio_base, private):
     items = [{"notes": e["notes"], "link": e["url"], "guid": f"lesswrong-{e['id']}", "published": e["published"],
               **({"title": e["title"], **e["audio"]} if e["audio"] else articles.read_aloud_episode(e["title"], e["article"], article_audio_base, private))}
              for e in episodes if not lacks_narration(e, NARRATION_WAIT_SECONDS)]
-    return podcast.feed_xml(server, title=f"{user['displayName']} on LessWrong", link=f"https://www.lesswrong.com/users/{slug}",
+    return podcast.feed_xml(server, private, title=f"{user['displayName']} on LessWrong", link=f"https://www.lesswrong.com/users/{slug}",
                             description=(user["biography"] or {}).get("plaintextDescription") or "",
                             author=user["displayName"], image=None, items=items)

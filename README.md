@@ -12,7 +12,7 @@ Podcast feeds of articles from RSS feeds, read aloud by Gemini 3.8 Flash TTS or 
 - Later downloads get the finished MP3.
 - Only the `Pocket Casts` user agent can start synthesis. Pocket Casts' servers download every new episode as `WordPress.com - Audio`, and would otherwise synthesize everything.
 
-Podcasts whose source has no artwork get a cover with their title. Every episode's notes start with a link to the original post, followed by the article with its links and formatting, up to 50,000 characters. The first listen of an article starts about 3 seconds after you tap play. Turn on Trim Silence in Pocket Casts to skip the silence after the article ends. Pocket Casts imports at most 10 new episodes per feed refresh.
+Podcasts whose source has no artwork get a cover with their title. Feeds with the token are marked private, which keeps them out of Pocket Casts' search and turns off sharing. Every episode's notes start with a link to the original post, followed by the article with its links and formatting, up to 50,000 characters. The first listen of an article starts about 3 seconds after you tap play. Turn on Trim Silence in Pocket Casts to skip the silence after the article ends. Pocket Casts imports at most 10 new episodes per feed refresh.
 
 ## Substack feeds
 
