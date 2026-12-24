@@ -238,10 +238,10 @@ async def refresh_posts(http, path, pages):
         except (RuntimeError, aiohttp.ClientError, TimeoutError) as error:
             log.error("will fetch the remaining notes of %s later: %r", path.stem, error)
             break
-        if status != 200:
+        if status not in (200, 404):  # a deleted post is 404, and keeps its description
             log.error("will retry the notes of %s: it returned %d", post["url"], status)
             continue
-        notes[id] = {"whole": whole, "html": post_notes(post, json.loads(body)["post"]["body_html"])}
+        notes[id] = {"whole": whole, "html": post_notes(post, json.loads(body)["post"]["body_html"] if status == 200 else None)}
         fetched = True
     if fetched:
         notes_path(path).write_text(json.dumps(notes))
