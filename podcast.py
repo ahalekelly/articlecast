@@ -8,8 +8,9 @@ import artwork
 
 def feed_xml(server, private, title, link, description, author, image, items):
     """A `private` feed asks podcast directories not to list it: Pocket Casts shows anyone who finds a podcast its notes
-    and its episodes' addresses, which hold the token. A feed without an `image` gets a cover drawn by `server`. Each item has a title, notes (HTML, possibly
-    empty), link, guid, published time, and an enclosure url, size, and duration."""
+    and its episodes' addresses, which hold the token. A feed without an `image` gets a cover drawn by `server`. Each
+    item has a title, notes (HTML, possibly empty), link, guid, published time, and an enclosure url, size, and
+    duration."""
     episodes = "".join(f"""
     <item>
       <title>{escape(i["title"])}</title>
