@@ -10,7 +10,7 @@ When Adrian gives you links or PDFs to read, add each to the Adrian's Readings p
 
 Between `extract` and `publish`:
 
-- Skim `reading.md`: the title, the start and end, and whether it is the whole article rather than a paywall's opening, a cookie notice, or navigation. Delete leftovers that would sound odd read aloud. Correct extraction errors, but never reword the author's text.
+- Skim `reading.md`: the title, the start and end, and whether it is the whole article rather than a paywall's opening, a cookie notice, or navigation. Delete leftovers that would sound odd read aloud. Correct extraction errors, but never reword the author's text. The episode's notes come from `notes.html` where `extract` wrote one: correct it too, or delete it to use the text of `reading.md`.
 - For a PDF, skim `changes.txt` for main text that was left out, and put it back. Tables, captions, references and footnotes that only cite sources belong there.
 - Look at the images. Remove decorative ones, and give each an informative caption, since it is the chapter title.
 - If a page fails or comes out incomplete, get its text and images with a `browser-swarm` subagent and write the folder yourself.

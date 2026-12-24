@@ -4,8 +4,9 @@ part of the text is read.
     uv run add_reading.py extract <link or PDF path> <folder>
     uv run add_reading.py publish <link or PDF path> <folder>
 
-`extract` writes the folder's reading.md and images, to check and correct before `publish` reads them aloud, and for
-a PDF, changes.txt, the text it left out or reworded.
+`extract` writes the folder's reading.md and images, to check and correct before `publish` reads them aloud, for a
+PDF, changes.txt, the text it left out or reworded, and for a web page, notes.html, the episode's notes, which hold the
+article with its links; without that file, the notes hold the text of reading.md.
 reading.md holds the title on its first line, then a paragraph or heading per line, in plain text. A line
 `![Caption](file.jpg)` shows that image, under that chapter title, from the next paragraph until the next image.
 
@@ -37,6 +38,7 @@ from mutagen.id3 import APIC, CHAP, CTOC, ID3, TIT2, CTOCFlags
 from PIL import Image, ImageOps
 
 import pages
+import shownotes
 
 GCLOUD = shutil.which("gcloud") or str(Path.home() / ".local/google-cloud-sdk/bin/gcloud")
 PAGES_PER_REQUEST = 5
@@ -254,6 +256,7 @@ async def extract_pdf(pdf, folder):
 
 async def extract_page(http, html, url, folder):
     root = lxml.html.fromstring(html)
+    (folder / "notes.html").write_text(pages.notes(root, url))
     captions = {urljoin(url, image.get("src", "")): " ".join(caption.text_content().split())
                 for figure in root.iter("figure") for caption in figure.iter("figcaption") for image in figure.iter("img")}
     for mark in [sup for sup in root.iter("sup") if re.fullmatch(r"\[.+\]", sup.text_content().strip())]:
@@ -415,8 +418,10 @@ async def publish(source, folder):
     tag(mp3, title, timed)
 
     reading_id = articles.article_id(source) if is_link(source) else hashlib.sha1(Path(source).read_bytes()).hexdigest()[:16]
+    notes = folder / "notes.html"
+    text = "\n".join(line for line in lines[1:] if not IMAGE.fullmatch(line))
     record = {"id": reading_id, "title": title, "link": source if is_link(source) else None, "published": time.time(), "size": mp3.stat().st_size,
-              "duration": position // PCM_BYTES_PER_SECOND, "description": articles.opening("\n".join(line for line in lines[1:] if not IMAGE.fullmatch(line)))}
+              "duration": position // PCM_BYTES_PER_SECOND, "notes": notes.read_text() if notes.exists() else shownotes.join(shownotes.paragraphs(text))}
     (folder / "reading.json").write_text(json.dumps(record))
     store = f"gs://{bucket}/readings/{reading_id}"
     gcloud("storage", "cp", str(mp3), f"{store}.mp3")

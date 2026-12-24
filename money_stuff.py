@@ -7,20 +7,15 @@ import re
 
 import aiohttp
 import feedparser
-import lxml.html
-from lxml_html_clean import Cleaner
 
 import articles
 import pages
+import shownotes
 
 TITLE = "Money Stuff - Matt Levine"
 ARTWORK = "https://assets.bwbx.io/images/users/iqjWHBFdfxIU/iNQzZYQrVPZA/v0/1400x1400.jpg"
 SUBJECT = "Money Stuff: "
 NOTE = re.compile(r"\[(\d+)\] ?")
-# Pocket Casts is known to keep notes of 57,000 characters whole.
-NOTES_CHARACTERS = 50000
-BLOCKS = {*articles.BLOCKS, "blockquote", "ol", "ul"}
-CLEANER = Cleaner(allow_tags=[*BLOCKS, "br", "a", "em", "strong", "sup"], remove_unknown_tags=False, safe_attrs={"href"})
 TRACKING = re.compile(r"(?<=[?&])(?:cmpid|utm_\w+)=[^&#]*&?")
 
 log = logging.getLogger("articlecast")
@@ -37,21 +32,13 @@ async def emails(http, mailbox):
 async def issue_notes(http, html):
     """An issue in HTML for its episode's notes, with its footnotes at the end, as in the email. Its links go through
     Bloomberg's click tracker, so each is replaced by the address it redirects to, or left out if that can't be found."""
-    blocks = []
-    for element in CLEANER.clean_html(lxml.html.fragment_fromstring(html, create_parent="div")):
-        if element.text_content().strip() == "Follow Us":
-            break
-        if element.tag in BLOCKS:  # the email's header is loose text and links
-            element.tail = None
-            blocks.append(element)
-    else:
+    blocks = shownotes.blocks(shownotes.parse(html), "https://www.bloomberg.com/")
+    footer = next((i for i, block in enumerate(blocks) if block.text_content().strip() == "Follow Us"), None)
+    if footer is None:
         raise ValueError("a Money Stuff email has no 'Follow Us' footer, so its layout has changed")
     slots = asyncio.Semaphore(8)
 
     async def untrack(link):
-        if not link.text_content().strip() or not link.get("href", "").startswith("http"):
-            link.drop_tag()  # an image's link, or a footnote's, which works only within the email
-            return
         try:
             async with slots, http.get(link.get("href"), allow_redirects=False) as response:
                 link.set("href", TRACKING.sub("", response.headers["Location"]).rstrip("?&"))
@@ -59,14 +46,8 @@ async def issue_notes(http, html):
             log.error("no address for the Money Stuff link %r: %r", link.text_content(), error)
             link.drop_tag()
 
-    await asyncio.gather(*(untrack(link) for block in blocks for link in block.findall(".//a")))
-    notes = ""
-    for block in blocks:
-        block_html = lxml.html.tostring(block, encoding="unicode")
-        if len(notes) + len(block_html) > NOTES_CHARACTERS:
-            break
-        notes += block_html
-    return notes
+    await asyncio.gather(*(untrack(link) for block in blocks[:footer] for link in block.findall(".//a[@href]") if link.get("href").startswith("http")))
+    return shownotes.join(blocks[:footer])
 
 
 def issue_text(html):

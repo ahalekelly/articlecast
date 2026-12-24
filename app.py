@@ -101,12 +101,13 @@ class Library:
             entries = {url: (title, published) for url, (title, published) in entries.items() if title in emails}
 
         async def load(url):
-            if article_path(articles.article_id(url)).exists():
-                return saved_listing(articles.article_id(url))
+            if saved := saved_listing(url):
+                return saved
             title, published = entries[url]
             if mailbox:
-                return save_article(url, title, published, money_stuff.issue_text(emails[title]), notes=await money_stuff.issue_notes(http, emails[title]))
-            return save_article(url, title, published, (await fetch_page(http, url)).text)
+                return save_article(url, title, published, money_stuff.issue_text(emails[title]), await money_stuff.issue_notes(http, emails[title]))
+            document, notes = await fetch_page(http, url)
+            return save_article(url, title, published, document.text, notes)
 
         added = await gather_logged(load, list(entries))
         if added:
@@ -136,14 +137,14 @@ class Library:
                                   and re.fullmatch(r"[^/?#]+/?", link[len(folder):])))
 
         async def load(url):
-            if article_path(articles.article_id(url)).exists():
-                return saved_listing(articles.article_id(url))
-            document = await fetch_page(http, url)
+            if saved := saved_listing(url):
+                return saved
+            document, notes = await fetch_page(http, url)
             if not document.date or not document.title:
                 raise ValueError("no title or publish date")
             # Pages often title themselves "<post> • <site>".
             title = re.sub(rf"\s+[-–—|•·:]\s+{re.escape(document.sitename)}$", "", document.title) if document.sitename else document.title
-            return save_article(url, title, timegm(datetime.date.fromisoformat(document.date).timetuple()), document.text)
+            return save_article(url, title, timegm(datetime.date.fromisoformat(document.date).timetuple()), document.text, notes)
 
         added = [a for a in await gather_logged(load, urls) if a["published"] >= since]
         async with self.lock:
@@ -170,28 +171,34 @@ extract_slots = asyncio.Semaphore(8)
 
 
 async def fetch_page(http, url):
-    """The text and metadata of the article at `url`."""
+    """The text and metadata of the article at `url`, and its episode's notes."""
     async with extract_slots, http.get(url) as response:
         response.raise_for_status()
         html = await response.text()
-    return await asyncio.to_thread(pages.extract, lxml.html.fromstring(html), url)
+
+    def read():
+        root = lxml.html.fromstring(html)
+        notes = pages.notes(root, url)
+        return pages.extract(root, url), notes
+
+    return await asyncio.to_thread(read)
 
 
-def save_article(url, title, published, text, **notes):
-    """Saves an article with its own `notes`, in HTML, if given."""
-    content = {"text": f"{title}.\n{text}", **notes}
+def save_article(url, title, published, text, notes):
+    content = {"text": f"{title}.\n{text}", "notes": notes}
     return listing({**articles.save(url, title, published, len(content["text"].split()), content), **content})
 
 
 def listing(article):
-    """An article's entry in its feeds' lists: the article without its text, with its notes or else
-    its opening."""
-    return {**{key: article[key] for key in ("id", "url", "title", "published", "size")},
-            **({"notes": article["notes"]} if "notes" in article else {"description": articles.opening(article["text"].split("\n", 1)[1])})}
+    """An article's entry in its feeds' lists: the article without its text."""
+    return {key: article[key] for key in ("id", "url", "title", "published", "size", "notes")}
 
 
-def saved_listing(article_id):
-    return listing(json.loads(article_path(article_id).read_text()))
+def saved_listing(url):
+    """The entry of the article at `url` if an RSS feed saved it; Substack and LessWrong feeds save theirs without notes."""
+    path = article_path(articles.article_id(url))
+    article = json.loads(path.read_text()) if path.exists() else {}
+    return listing(article) if "notes" in article else None
 
 
 async def gather_logged(load, urls):
@@ -390,7 +397,7 @@ class Synthesis:
 def feed_xml(base, channel, listings, substack_image, substack_episodes):
     """`substack_episodes` holds the enclosures of Substack crossposts by article id, played in place of reading
     the article aloud; `substack_image` is their artwork, which blogs often lack or keep to a small icon."""
-    items = [{"title": a["title"], "notes": a["notes"] if "notes" in a else podcast.paragraphs(a["description"]), "link": a["url"], "guid": a["id"], "published": a["published"],
+    items = [{"title": a["title"], "notes": a["notes"], "link": a["url"], "guid": a["id"], "published": a["published"],
               **(substack_episodes.get(a["id"]) or articles.enclosure(a, f"{base}/{TOKEN}/audio"))}
              for a in listings]
     # WordPress.com feeds link a 32-pixel copy of the blog's icon, or WordPress's own logo if it has none.
@@ -466,7 +473,7 @@ def readings_feed(request):
     check_token(request)
     readings = sorted((json.loads(path.read_text()) for path in (STORE / "readings").glob("*.json")), key=lambda r: r["published"], reverse=True)
     base = f"https://{request.url.netloc}/{TOKEN}/readings"
-    items = [{**r, "notes": podcast.paragraphs(r["description"]), "guid": f"reading-{r['id']}", "link": r["link"] or f"{base}/{r['id']}.pdf", "url": f"{base}/{r['id']}.mp3"} for r in readings]
+    items = [{**r, "guid": f"reading-{r['id']}", "link": r["link"] or f"{base}/{r['id']}.pdf", "url": f"{base}/{r['id']}.mp3"} for r in readings]
     return Response(podcast.feed_xml(f"https://{request.url.netloc}", title="Adrian's Readings", link=f"{base}/feed.xml", description="Pages and PDFs picked by hand, read aloud.",
                                      author="Articlecast", image=None, items=items), media_type="application/rss+xml")
 
@@ -539,7 +546,7 @@ async def lifespan(app):
     (STORE / "articles").mkdir(parents=True, exist_ok=True)
     (STORE / "audio" / tts.READER).mkdir(parents=True, exist_ok=True)
     (STORE / "feeds").mkdir(parents=True, exist_ok=True)
-    (STORE / "substack").mkdir(parents=True, exist_ok=True)
+    (STORE / "substack" / "notes").mkdir(parents=True, exist_ok=True)
     (STORE / "lesswrong").mkdir(parents=True, exist_ok=True)
     (STORE / "readings").mkdir(parents=True, exist_ok=True)
     app.state.silent_frame = await encode_silent_frame()

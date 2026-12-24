@@ -1,10 +1,13 @@
 """The main text of web pages."""
 
+import copy
 import re
 
 import lxml.etree
 import lxml.html
 import trafilatura
+
+import shownotes
 
 # A footnote's mark in the text is the character this far past its number, in a private-use plane.
 MARK_BASE = 0xF0000
@@ -19,6 +22,24 @@ def extract(root, url, images=False):
     if not document or not document.text:
         raise ValueError(f"no article text found at {url}")
     return document
+
+
+def notes(root, url):
+    """The article on the page at `url`, with its links and formatting, for an episode's notes."""
+    root = copy.deepcopy(root)
+    root.make_links_absolute(url, handle_failures="discard")  # Trafilatura finds nothing on a page with a malformed link
+    # Trafilatura makes inline code and quotes blocks of their own, which split their paragraph.
+    for code in root.xpath("//code[not(ancestor::pre)]"):
+        code.drop_tag()
+    for quote in list(root.iter("q")):
+        quote.text = f"“{quote.text or ''}"
+        quote.tail = f"”{quote.tail or ''}"
+        quote.drop_tag()
+    html = trafilatura.extract(wrap_loose_text(clean_markup(root)), url=url, favor_precision=True, include_tables=False,
+                               include_links=True, include_formatting=True, output_format="html")
+    if not html:
+        raise ValueError(f"no article found at {url}")
+    return shownotes.join(shownotes.blocks(lxml.html.fromstring(html).find("body"), url))
 
 
 def clean_markup(root):

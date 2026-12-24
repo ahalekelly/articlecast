@@ -24,12 +24,14 @@ from difflib import SequenceMatcher
 from http.cookies import SimpleCookie
 from urllib.parse import quote
 
+import aiohttp
 import feedparser
 from yarl import URL
 from starlette.exceptions import HTTPException
 
 import articles
 import podcast
+import shownotes
 
 FEED_REFRESH_SECONDS = 3600
 TTS_BYTES_PER_SECOND = 6000  # Substack's TTS is 48 kbps CBR
@@ -38,6 +40,8 @@ TTS_WAIT_SECONDS = 3600
 # The free openings of each feed's newest posts the owner can't read are read aloud when this long.
 PREVIEWS = 10
 PREVIEW_MIN_WORDS = 300
+# The text of posts among each feed's newest is fetched for their episodes' notes, and kept.
+NOTES_POSTS = 20
 # A post retitled when crossposted is matched to its original by these limits.
 CROSSPOST_SECONDS = 7 * 86400
 CROSSPOST_SIMILARITY = 0.85
@@ -223,7 +227,49 @@ async def refresh_posts(http, path, pages):
                 post["article"] = articles.save(post["url"], post["title"], post["published"], len(speech.split()), {"text": speech})
     if posts != saved:
         path.write_text(json.dumps(list(posts.values())))
-    return sorted(posts.values(), key=lambda p: p["published"], reverse=True)
+    newest_first = sorted(posts.values(), key=lambda p: p["published"], reverse=True)
+    notes, fetched = saved_notes(path), False
+    for post in newest_first[:NOTES_POSTS]:
+        id, whole = str(post["id"]), readable(post, subscriptions)
+        if id in notes and (notes[id]["whole"] or not whole):
+            continue
+        try:
+            status, body = await substack_get(http, post_url(id))
+        except (RuntimeError, aiohttp.ClientError, TimeoutError) as error:
+            log.error("will fetch the remaining notes of %s later: %r", path.stem, error)
+            break
+        if status != 200:
+            log.error("will retry the notes of %s: it returned %d", post["url"], status)
+            continue
+        notes[id] = {"whole": whole, "html": post_notes(post, json.loads(body)["post"]["body_html"])}
+        fetched = True
+    if fetched:
+        notes_path(path).write_text(json.dumps(notes))
+    return newest_first
+
+
+def notes_path(path):
+    return path.parent / "notes" / path.name
+
+
+def saved_notes(path):
+    """The notes, by post id, of the feed whose posts are saved at `path`, each `whole` unless the owner could read
+    only the post's opening. They are kept apart from the posts, which stay in memory."""
+    return json.loads(notes_path(path).read_text()) if notes_path(path).exists() else {}
+
+
+def post_notes(post, body_html):
+    """A post's description, then its text as far as the owner can read it."""
+    root = shownotes.parse(body_html or "")
+    for widget in root.find_class("subscription-widget-wrap"):
+        widget.drop_tree()
+    for anchor in root.find_class("footnote-anchor"):
+        anchor.text = f"[{anchor.text}]"
+    for number in root.find_class("footnote-number"):
+        paragraph = number.getparent().find(".//p")
+        if paragraph is not None:
+            paragraph.text = f"[{number.text}] {paragraph.text or ''}"
+    return shownotes.join(shownotes.paragraphs(post["description"]) + shownotes.blocks(root, post["url"]))
 
 
 def post_url(post_id):
@@ -343,8 +389,9 @@ async def feed_xml(http, store, source, server, article_audio_base, private):
     Substack audio play a notice instead of being read aloud."""
     channel, posts = await channel_posts(http, store, source)
     subscriptions = await owner_subscriptions(http)
+    notes = saved_notes(store / f"{source}.json")
     # Built on every request, so episodes read aloud show their final size.
-    items = [{"notes": podcast.paragraphs(post["description"]), "link": post["url"], "guid": f"substack-{post['id']}", "published": post["published"],
+    items = [{"notes": notes[str(post["id"])]["html"] if str(post["id"]) in notes else shownotes.join(shownotes.paragraphs(post["description"])), "link": post["url"], "guid": f"substack-{post['id']}", "published": post["published"],
               **({"title": title, "url": episode_audio_url(post["audio_url"], server), "size": post["size"], "duration": post["duration"]} if post["audio_url"]
                  else articles.read_aloud_episode(title, post["article"], article_audio_base, private))}
              for post in posts if (post["size"] if post["audio_url"] else post["article"]) and (private or post["audience"] == "everyone")

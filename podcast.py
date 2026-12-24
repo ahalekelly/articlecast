@@ -6,11 +6,6 @@ from xml.sax.saxutils import escape, quoteattr
 import artwork
 
 
-def paragraphs(text):
-    """Plain text in HTML, a paragraph per line."""
-    return "".join(f"<p>{escape(line)}</p>" for line in text.split("\n") if line)
-
-
 def feed_xml(server, title, link, description, author, image, items):
     """A feed without an `image` gets a cover drawn by `server`. Each item has a title, notes (HTML, possibly
     empty), link, guid, published time, and an enclosure url, size, and duration."""
