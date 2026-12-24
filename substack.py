@@ -386,14 +386,19 @@ async def crossposts(http, store, source, server, articles):
 
 async def feed_xml(http, store, source, server, article_audio_base, private):
     """The feed of `source`. Unless `private`, it leaves out posts that need signing in, and posts without
-    Substack audio play a notice instead of being read aloud."""
+    Substack audio play a notice instead of being read aloud; its notes leave out the posts' text, and it says it is
+    unofficial."""
     channel, posts = await channel_posts(http, store, source)
     subscriptions = await owner_subscriptions(http)
-    notes = saved_notes(store / f"{source}.json")
+    notes = saved_notes(store / f"{source}.json") if private else {}
     # Built on every request, so episodes read aloud show their final size.
     items = [{"notes": notes[str(post["id"])]["html"] if str(post["id"]) in notes else shownotes.join(shownotes.paragraphs(post["description"])), "link": post["url"], "guid": f"substack-{post['id']}", "published": post["published"],
               **({"title": title, "url": episode_audio_url(post["audio_url"], server), "size": post["size"], "duration": post["duration"]} if post["audio_url"]
                  else articles.read_aloud_episode(title, post["article"], article_audio_base, private))}
              for post in posts if (post["size"] if post["audio_url"] else post["article"]) and (private or post["audience"] == "everyone")
              for title in [f"Preview: {episode_title(post)}" if preview(post, subscriptions) else episode_title(post)]]
+    if not private:
+        # Pocket Casts takes feeds with the same title, author, link and artwork for one podcast.
+        channel = {**channel, "title": f"{channel['title']} (unofficial)", "author": f"{channel['author']}, via Articlecast",
+                   "description": f"An unofficial podcast of the free posts at {channel['link']}. {channel['description']}"}
     return podcast.feed_xml(server, private, **channel, items=items)
