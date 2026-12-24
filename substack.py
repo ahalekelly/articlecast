@@ -344,7 +344,7 @@ async def feed_xml(http, store, source, server, article_audio_base, private):
     channel, posts = await channel_posts(http, store, source)
     subscriptions = await owner_subscriptions(http)
     # Built on every request, so episodes read aloud show their final size.
-    items = [{"description": post["description"], "link": post["url"], "guid": f"substack-{post['id']}", "published": post["published"],
+    items = [{"notes": podcast.paragraphs(post["description"]), "link": post["url"], "guid": f"substack-{post['id']}", "published": post["published"],
               **({"title": title, "url": episode_audio_url(post["audio_url"], server), "size": post["size"], "duration": post["duration"]} if post["audio_url"]
                  else articles.read_aloud_episode(title, post["article"], article_audio_base, private))}
              for post in posts if (post["size"] if post["audio_url"] else post["article"]) and (private or post["audience"] == "everyone")

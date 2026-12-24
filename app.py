@@ -104,8 +104,9 @@ class Library:
             if article_path(articles.article_id(url)).exists():
                 return saved_listing(articles.article_id(url))
             title, published = entries[url]
-            text = money_stuff.issue_text(emails[title]) if mailbox else (await fetch_page(http, url)).text
-            return save_article(url, title, published, text)
+            if mailbox:
+                return save_article(url, title, published, money_stuff.issue_text(emails[title]), notes=await money_stuff.issue_notes(http, emails[title]))
+            return save_article(url, title, published, (await fetch_page(http, url)).text)
 
         added = await gather_logged(load, list(entries))
         if added:
@@ -176,15 +177,17 @@ async def fetch_page(http, url):
     return await asyncio.to_thread(pages.extract, lxml.html.fromstring(html), url)
 
 
-def save_article(url, title, published, text):
-    speech = f"{title}.\n{text}"
-    return listing({**articles.save(url, title, published, len(speech.split()), {"text": speech}), "text": speech})
+def save_article(url, title, published, text, **notes):
+    """Saves an article with its own `notes`, in HTML, if given."""
+    content = {"text": f"{title}.\n{text}", **notes}
+    return listing({**articles.save(url, title, published, len(content["text"].split()), content), **content})
 
 
 def listing(article):
-    """An article's entry in its feeds' lists: the article without its text, described by its opening."""
+    """An article's entry in its feeds' lists: the article without its text, with its notes or else
+    its opening."""
     return {**{key: article[key] for key in ("id", "url", "title", "published", "size")},
-            "description": articles.opening(article["text"].split("\n", 1)[1])}
+            **({"notes": article["notes"]} if "notes" in article else {"description": articles.opening(article["text"].split("\n", 1)[1])})}
 
 
 def saved_listing(article_id):
@@ -387,7 +390,7 @@ class Synthesis:
 def feed_xml(base, channel, listings, substack_image, substack_episodes):
     """`substack_episodes` holds the enclosures of Substack crossposts by article id, played in place of reading
     the article aloud; `substack_image` is their artwork, which blogs often lack or keep to a small icon."""
-    items = [{"title": a["title"], "description": a["description"], "link": a["url"], "guid": a["id"], "published": a["published"],
+    items = [{"title": a["title"], "notes": a["notes"] if "notes" in a else podcast.paragraphs(a["description"]), "link": a["url"], "guid": a["id"], "published": a["published"],
               **(substack_episodes.get(a["id"]) or articles.enclosure(a, f"{base}/{TOKEN}/audio"))}
              for a in listings]
     # WordPress.com feeds link a 32-pixel copy of the blog's icon, or WordPress's own logo if it has none.
@@ -463,7 +466,7 @@ def readings_feed(request):
     check_token(request)
     readings = sorted((json.loads(path.read_text()) for path in (STORE / "readings").glob("*.json")), key=lambda r: r["published"], reverse=True)
     base = f"https://{request.url.netloc}/{TOKEN}/readings"
-    items = [{**r, "guid": f"reading-{r['id']}", "link": r["link"] or f"{base}/{r['id']}.pdf", "url": f"{base}/{r['id']}.mp3"} for r in readings]
+    items = [{**r, "notes": podcast.paragraphs(r["description"]), "guid": f"reading-{r['id']}", "link": r["link"] or f"{base}/{r['id']}.pdf", "url": f"{base}/{r['id']}.mp3"} for r in readings]
     return Response(podcast.feed_xml(f"https://{request.url.netloc}", title="Adrian's Readings", link=f"{base}/feed.xml", description="Pages and PDFs picked by hand, read aloud.",
                                      author="Articlecast", image=None, items=items), media_type="application/rss+xml")
 
