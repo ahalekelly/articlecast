@@ -4,9 +4,11 @@
 """Keeps Pocket Casts subscribed to an Articlecast feed for each Substack publication the owner subscribes to
 and each author they follow, leaving out authors of those publications.
 
-Feeds without episodes are skipped until they have some. The sync records the Pocket Casts podcast of each
-publication and author in a state file, whether it subscribed or found it subscribed, and unsubscribes it once
-the publication or author leaves the owner's Substack lists; other podcasts are left alone.
+Feeds without episodes are skipped until they have some. The sync records the feed source and Pocket Casts podcast
+of each publication and author in a state file, whether it subscribed or found it subscribed, and unsubscribes it
+once the publication or author leaves the owner's Substack lists. When a publication's domain or an author's handle
+changes, which stops the old feed, it moves the subscription to the new one, unless the owner has unsubscribed. Other
+podcasts are left alone.
 
 Environment: ARTICLECAST_URL, FEED_TOKEN, SUBSTACK_SID (URL-decoded), POCKETCASTS_EMAIL, POCKETCASTS_PASSWORD.
 
@@ -90,13 +92,14 @@ def main():
         return result["result"]["podcast"]["uuid"]
 
     for key in state.keys() - feeds.keys():
-        pocketcasts("https://api.pocketcasts.com/user/podcast/unsubscribe", {"uuid": state.pop(key)})
+        pocketcasts("https://api.pocketcasts.com/user/podcast/unsubscribe", {"uuid": state.pop(key)["podcast"]})
         state_path.write_text(json.dumps(state, indent=1))
         print(f"unsubscribed {key}", flush=True)
     subscribed = {podcast["uuid"] for podcast in pocketcasts("https://api.pocketcasts.com/user/podcast/list", {"v": 1})["podcasts"]}
     failed = []
     for key, sources in feeds.items():
-        if key in state or not sources:
+        moved_from = state.get(key)
+        if not sources or moved_from and (moved_from["source"] in sources or moved_from["podcast"] not in subscribed):
             continue
         for source in sources:
             url = f"{FEEDS}/{source}/feed.xml"
@@ -107,14 +110,17 @@ def main():
                 continue
             if "<item>" in xml:
                 try:
-                    state[key] = podcast_of(url)
+                    podcast = podcast_of(url)
                 except RuntimeError as error:
                     print(error, flush=True)
                     continue
-                if state[key] not in subscribed:
-                    pocketcasts("https://api.pocketcasts.com/user/podcast/subscribe", {"uuid": state[key]})
+                if podcast not in subscribed:
+                    pocketcasts("https://api.pocketcasts.com/user/podcast/subscribe", {"uuid": podcast})
+                state[key] = {"source": source, "podcast": podcast}
                 state_path.write_text(json.dumps(state, indent=1))
-                print(f"{'kept' if state[key] in subscribed else 'subscribed to'} {source}", flush=True)
+                if moved_from and moved_from["podcast"] != podcast:
+                    pocketcasts("https://api.pocketcasts.com/user/podcast/unsubscribe", {"uuid": moved_from["podcast"]})
+                print(f"{'kept' if podcast in subscribed else 'subscribed to'} {source}{f', moved from {moved_from['source']}' if moved_from else ''}", flush=True)
             break
         else:
             failed.append(key)

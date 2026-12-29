@@ -23,7 +23,7 @@ Episodes link directly to the text-to-speech MP3s Substack makes for its app, or
 
 The same feeds without the token, such as `https://<host>/substack/<publication host>/feed.xml`, are public. Their titles end in "Substack (unofficial feed)", which also keeps Pocket Casts from taking them for the private feeds, and their notes have only the byline, the subtitle and a link to this page. They leave out posts that need signing in, and posts without Substack audio are titled "No audio: …" and play a short notice that the private feed reads them aloud.
 
-`sync_substack.py` keeps Pocket Casts subscribed to a feed for each publication the owner subscribes to on Substack and each author they follow, skipping feeds without episodes and authors of subscribed publications. It unsubscribes podcasts it added once they leave the Substack lists. Run it daily, for example from a systemd timer:
+`sync_substack.py` keeps Pocket Casts subscribed to a feed for each publication the owner subscribes to on Substack and each author they follow, skipping feeds without episodes and authors of subscribed publications. It unsubscribes podcasts it added once they leave the Substack lists, and moves a subscription when a domain or handle changes. Run it daily, for example from a systemd timer:
 
 ```bash
 ARTICLECAST_URL=https://<host> FEED_TOKEN=... SUBSTACK_SID=... POCKETCASTS_EMAIL=... POCKETCASTS_PASSWORD=... \
