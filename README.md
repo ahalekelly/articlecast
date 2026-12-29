@@ -79,4 +79,10 @@ A bucket lifecycle rule deletes audio a week after it is written; a later play r
 gcloud storage buckets update gs://$BUCKET --lifecycle-file=lifecycle.json
 ```
 
+Each deploy stores another image of about 200 MB; a cleanup policy keeps the latest three:
+
+```bash
+gcloud artifacts repositories set-cleanup-policies cloud-run-source-deploy --location us-west1 --policy=image-cleanup.json --no-dry-run
+```
+
 One instance keeps every request for an episode on the same synthesis. Cloud Run bills only while requests run, which keeps feed polling in the free tier, but synthesis pauses once the phone disconnects and continues on the next download. End-to-end HTTP/2, served by Hypercorn, is required: over HTTP/1 Cloud Run buffers any response that declares its size, and Pocket Casts only plays responses that do.

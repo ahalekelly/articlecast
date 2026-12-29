@@ -12,6 +12,7 @@ import asyncio
 import contextlib
 import datetime
 import gzip
+import hashlib
 import json
 import logging
 import os
@@ -411,9 +412,13 @@ def feed_xml(base, channel, listings, substack_image, substack_episodes):
 
 
 def rss(request, xml):
-    """A feed, compressed if the client accepts that: Pocket Casts fetches each one many times a day."""
-    headers = {"Vary": "Accept-Encoding"}
+    """A feed, compressed if the client accepts that, or a 304 if the client has this version: Pocket Casts fetches
+    each one many times a day."""
     body = xml.encode()
+    etag = f'W/"{hashlib.sha256(body).hexdigest()[:16]}"'
+    headers = {"Vary": "Accept-Encoding", "ETag": etag}
+    if etag in request.headers.get("if-none-match", ""):
+        return Response(status_code=304, headers=headers)
     if "gzip" in request.headers.get("accept-encoding", ""):
         body = gzip.compress(body, 6)
         headers["Content-Encoding"] = "gzip"
