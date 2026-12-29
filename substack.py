@@ -399,6 +399,7 @@ async def feed_xml(http, store, source, server, article_audio_base, private):
              for title in [f"Preview: {episode_title(post)}" if preview(post, subscriptions) else episode_title(post)]]
     if not private:
         # Pocket Casts takes feeds with the same title, author, link and artwork for one podcast.
-        channel = {**channel, "title": f"{channel['title']} (unofficial)", "author": f"{channel['author']}, via Articlecast",
+        substack = "" if "substack" in channel["title"].lower() else " Substack"
+        channel = {**channel, "title": f"{channel['title']}{substack} (unofficial feed)", "author": f"{channel['author']}, via Articlecast",
                    "description": f"An unofficial podcast of the free posts at {channel['link']}. {channel['description']}"}
     return podcast.feed_xml(server, private, **channel, items=items)
