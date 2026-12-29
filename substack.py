@@ -33,6 +33,7 @@ import articles
 import podcast
 import shownotes
 
+ARTICLECAST = "https://github.com/ahalekelly/articlecast"
 FEED_REFRESH_SECONDS = 3600
 TTS_BYTES_PER_SECOND = 6000  # Substack's TTS is 48 kbps CBR
 # A new free post waits this long for Substack's TTS, out of the feed, before it is read aloud instead.
@@ -401,5 +402,6 @@ async def feed_xml(http, store, source, server, article_audio_base, private):
         # Pocket Casts takes feeds with the same title, author, link and artwork for one podcast.
         substack = "" if "substack" in channel["title"].lower() else " Substack"
         channel = {**channel, "title": f"{channel['title']}{substack} (unofficial feed)", "author": f"{channel['author']}, via Articlecast",
-                   "description": f"An unofficial podcast of the free posts at {channel['link']}. {channel['description']}"}
+                   "description": f"An unofficial podcast of the free posts at {channel['link']}, made with Articlecast ({ARTICLECAST}). {channel['description']}"}
+        items = [{**item, "notes": f'{item["notes"]}<p>Unofficial feed made with <a href="{ARTICLECAST}">Articlecast</a></p>'} for item in items]
     return podcast.feed_xml(server, private, **channel, items=items)
