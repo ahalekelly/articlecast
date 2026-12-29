@@ -34,6 +34,7 @@ import podcast
 import shownotes
 
 ARTICLECAST = "https://github.com/ahalekelly/articlecast"
+UNLISTED = {"www.asimov.press"}  # Sources whose own podcast reads the same posts, so their public feed asks not to be listed
 FEED_REFRESH_SECONDS = 3600
 TTS_BYTES_PER_SECOND = 6000  # Substack's TTS is 48 kbps CBR
 # A new free post waits this long for Substack's TTS, out of the feed, before it is read aloud instead.
@@ -404,4 +405,4 @@ async def feed_xml(http, store, source, server, article_audio_base, private):
         channel = {**channel, "title": f"{channel['title']}{substack} (unofficial feed)", "author": f"{channel['author']}, via Articlecast",
                    "description": f"An unofficial podcast of the free posts at {channel['link']}, made with Articlecast ({ARTICLECAST}). {channel['description']}"}
         items = [{**item, "notes": f'{item["notes"]}<p>Unofficial feed made with <a href="{ARTICLECAST}">Articlecast</a></p>'} for item in items]
-    return podcast.feed_xml(server, private, **channel, items=items)
+    return podcast.feed_xml(server, private or source in UNLISTED, **channel, items=items)
