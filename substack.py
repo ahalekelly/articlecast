@@ -34,7 +34,7 @@ import podcast
 import shownotes
 
 ARTICLECAST = "https://github.com/ahalekelly/articlecast"
-UNLISTED = {"www.asimov.press"}  # Sources whose own podcast reads the same posts, so their public feed asks not to be listed
+UNLISTED = {"www.asimov.press", "pauseai.substack.com"}  # Sources whose public feed asks directories not to list it
 # Addresses Substack no longer serves, with their podcasts' names; an empty feed gets directories to drop them
 RETIRED = {"www.chipstrat.com": "Chipstrat", "@thezonemaster": "Joseph George"}
 FEED_REFRESH_SECONDS = 3600
