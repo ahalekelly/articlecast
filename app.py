@@ -463,7 +463,10 @@ def read_aloud_audio(request):
 
 
 async def substack_feed(request):
-    xml = await substack.feed_xml(request.app.state.http, STORE / "substack", request.path_params["source"], f"https://{request.url.netloc}",
+    source = request.path_params["source"]
+    if source in substack.MOVED:
+        return RedirectResponse(f"https://{request.url.netloc}/substack/{substack.MOVED[source]}/feed.xml", 301)
+    xml = await substack.feed_xml(request.app.state.http, STORE / "substack", source, f"https://{request.url.netloc}",
                                  *read_aloud_audio(request))
     return rss(request, xml)
 

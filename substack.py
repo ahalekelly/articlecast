@@ -35,8 +35,8 @@ import shownotes
 
 ARTICLECAST = "https://github.com/ahalekelly/articlecast"
 UNLISTED = {"www.asimov.press", "pauseai.substack.com"}  # Sources whose public feed asks directories not to list it
-# Addresses Substack no longer serves, with their podcasts' names; an empty feed gets directories to drop them
-RETIRED = {"www.chipstrat.com": "Chipstrat", "@thezonemaster": "Joseph George"}
+# Sources Substack no longer serves, with the sources whose public feeds they redirect to
+MOVED = {"www.chipstrat.com": "newsletter.chipstrat.com", "@thezonemaster": "@josephgeo"}
 FEED_REFRESH_SECONDS = 3600
 TTS_BYTES_PER_SECOND = 6000  # Substack's TTS is 48 kbps CBR
 # A new free post waits this long for Substack's TTS, out of the feed, before it is read aloud instead.
@@ -392,8 +392,6 @@ async def feed_xml(http, store, source, server, article_audio_base, private):
     """The feed of `source`. Unless `private`, it leaves out posts that need signing in, and posts without
     Substack audio play a notice instead of being read aloud; its notes leave out the posts' text, and it says it is
     unofficial."""
-    if source in RETIRED:
-        return podcast.feed_xml(server, True, RETIRED[source], ARTICLECAST, "This feed has moved.", RETIRED[source], None, [])
     channel, posts = await channel_posts(http, store, source)
     subscriptions = await owner_subscriptions(http)
     notes = saved_notes(store / f"{source}.json") if private else {}
